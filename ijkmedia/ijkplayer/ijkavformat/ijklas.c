@@ -921,7 +921,7 @@ static int open_url(LasContext* c, URLContext** uc, const char* url,
     if (!proto_name)
         return AVERROR_INVALIDDATA;
 
-    ret = ffurl_open_whitelist(uc, url,  AVIO_FLAG_READ, c->interrupt_callback, &tmp, c->ctx->protocol_whitelist, c->ctx->protocol_blacklist, c->ctx);
+    ret = ffurl_open_whitelist(uc, url,  AVIO_FLAG_READ, c->interrupt_callback, &tmp, c->ctx->protocol_whitelist, c->ctx->protocol_blacklist, NULL);
     if (ret >= 0) {
         log_info("ffurl_open_whitelist succeeds");
         // update cookies on http response with setcookies.
@@ -1757,7 +1757,7 @@ static int las_close(AVFormatContext* s) {
     return 0;
 }
 
-static int las_probe(AVProbeData* p) {
+static int las_probe(const AVProbeData* p) {
     if (p->filename && av_strstart(p->filename, "ijklas:", NULL))
         return AVPROBE_SCORE_MAX;
 
