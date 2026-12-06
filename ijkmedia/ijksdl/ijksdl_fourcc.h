@@ -67,6 +67,14 @@
 #define SDL_FCC__AMC    SDL_FOURCC('_', 'A', 'M', 'C')    /**< Android MediaCodec */
 #define SDL_FCC__VTB    SDL_FOURCC('_', 'V', 'T', 'B')    /**< iOS VideoToolbox */
 #define SDL_FCC__GLES2  SDL_FOURCC('_', 'E', 'S', '2')    /**< let Vout choose format */
+#define SDL_FCC__GLES2_RGBA8888 SDL_FOURCC('_', 'G', '3', '2')
+#define SDL_FCC__GLES2_RGB565   SDL_FOURCC('_', 'G', '1', '6')
+
+static inline int SDL_FCC_IsGLES2(unsigned int format)
+{
+    return format == SDL_FCC__GLES2 || format == SDL_FCC__GLES2_RGBA8888 ||
+           format == SDL_FCC__GLES2_RGB565;
+}
 
 // undefine
 #define SDL_FCC_UNDF    SDL_FOURCC('U', 'N', 'D', 'F')    /**< undefined */

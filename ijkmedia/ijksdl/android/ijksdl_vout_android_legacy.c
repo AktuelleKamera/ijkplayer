@@ -46,6 +46,7 @@ typedef struct ANW_Buffer {
     int32_t stride; /* in pixels */
     int32_t format;
     void *bits;
+    uint32_t reserved[6];
 } ANW_Buffer;
 
 static struct {
@@ -125,6 +126,8 @@ static void SDL_AMediaCodecBufferProxy_invalidate(SDL_AMediaCodecBufferProxy *pr
 typedef struct LegacyVoutOpaque {
     void *surface;              /* private Surface handle (API <= 8) */
     void *native_window;        /* ANativeWindow (API >= 9) */
+    void *pending_window;
+    bool window_changed;
     jobject surface_ref;        /* global ref of the Java Surface */
 
     SDL_AMediaCodec *acodec;
@@ -224,12 +227,13 @@ static void legacy_free(SDL_Vout *vout)
         ISDL_Array__clear(&opaque->overlay_pool);
         ISDL_Array__clear(&opaque->overlay_manager);
 
+        IJK_EGL_freep(&opaque->egl);
+        if (opaque->pending_window)
+            g_anw.release(opaque->pending_window);
         if (opaque->native_window && g_anw.ok) {
             g_anw.release(opaque->native_window);
             opaque->native_window = NULL;
         }
-
-        IJK_EGL_freep(&opaque->egl);
 
         JNIEnv *env = NULL;
         if (opaque->surface_ref && SDL_JNI_SetupThreadEnv(&env) == JNI_OK)
@@ -352,6 +356,15 @@ static int legacy_display_l(SDL_Vout *vout, SDL_VoutOverlay *overlay)
 {
     LegacyVoutOpaque *opaque = (LegacyVoutOpaque *)vout->opaque;
 
+    if (opaque->window_changed) {
+        IJK_EGL_terminate(opaque->egl);
+        if (opaque->native_window)
+            g_anw.release(opaque->native_window);
+        opaque->native_window = opaque->pending_window;
+        opaque->pending_window = NULL;
+        opaque->window_changed = false;
+    }
+
     if (overlay && overlay->format == SDL_FCC__AMC) {
         /* MediaCodec frame: the Java decoder renders it into the configured
          * Surface directly; only release the buffer here. */
@@ -367,16 +380,16 @@ static int legacy_display_l(SDL_Vout *vout, SDL_VoutOverlay *overlay)
     case SDL_FCC_I444P10LE: {
         /* only GLES support */
         if (opaque->egl && ijk_egl_gl_dynamic_ready())
-            return IJK_EGL_display(opaque->egl, opaque->native_window, overlay);
+            return IJK_EGL_displayWithVout(opaque->egl, opaque->native_window, overlay, vout);
         break;
     }
     case SDL_FCC_YV12:
     case SDL_FCC_RV16:
     case SDL_FCC_RV32: {
         /* both GLES & CPU blit support */
-        if (vout->overlay_format == SDL_FCC__GLES2 &&
+        if (SDL_FCC_IsGLES2(vout->overlay_format) &&
                 opaque->egl && ijk_egl_gl_dynamic_ready())
-            return IJK_EGL_display(opaque->egl, opaque->native_window, overlay);
+            return IJK_EGL_displayWithVout(opaque->egl, opaque->native_window, overlay, vout);
         break;
     }
     default:
@@ -493,20 +506,15 @@ static int legacy_display(SDL_Vout *vout, SDL_VoutOverlay *overlay)
     return retval;
 }
 
-static SDL_VoutOverlay *legacy_create_overlay_l(int width, int height, int frame_format, SDL_Vout *vout)
-{
-    switch (frame_format) {
-    case IJK_AV_PIX_FMT__ANDROID_MEDIACODEC:
-        return SDL_VoutAMediaCodec_CreateOverlay(width, height, vout);
-    default:
-        return SDL_VoutFFmpeg_CreateOverlay(width, height, frame_format, vout);
-    }
-}
-
 static SDL_VoutOverlay *legacy_create_overlay(int width, int height, int frame_format, SDL_Vout *vout)
 {
+    /* FFmpeg overlays own their buffers. The vout lock protects the native
+     * window and MediaCodec proxies, neither of which this allocation uses. */
+    if (frame_format != IJK_AV_PIX_FMT__ANDROID_MEDIACODEC)
+        return SDL_VoutFFmpeg_CreateOverlay(width, height, frame_format, vout);
+
     SDL_LockMutex(vout->mutex);
-    SDL_VoutOverlay *overlay = legacy_create_overlay_l(width, height, frame_format, vout);
+    SDL_VoutOverlay *overlay = SDL_VoutAMediaCodec_CreateOverlay(width, height, vout);
     SDL_UnlockMutex(vout->mutex);
     return overlay;
 }
@@ -543,14 +551,33 @@ fail:
 /* OpenSL ES is resolved dynamically (ijksdl_opensles_dynamic.c): real output
  * on API 9+, AudioTrack fallback on 2.1/2.2. */
 
+static void SDL_VoutAndroid_invalidateAllBuffers_l(SDL_Vout *vout);
+
 void SDL_VoutAndroid_SetAndroidSurface(JNIEnv *env, SDL_Vout *vout, jobject android_surface)
 {
     if (!env || !vout)
         return;
 
     LegacyVoutOpaque *opaque = (LegacyVoutOpaque *)vout->opaque;
-    SDL_VoutAndroid_invalidateAllBuffers(vout);
+    if (SDL_Android_GetApiLevel() >= IJK_API_9_GINGERBREAD && anw_resolve()) {
+        void *window = android_surface ? g_anw.fromSurface(env, android_surface) : NULL;
+        SDL_LockMutex(vout->mutex);
+        void *target = opaque->window_changed ? opaque->pending_window : opaque->native_window;
+        if (window && window == target && SDL_FCC_IsGLES2(vout->overlay_format) && !opaque->acodec) {
+            SDL_UnlockMutex(vout->mutex);
+            g_anw.release(window);
+            return;
+        }
+        SDL_VoutAndroid_invalidateAllBuffers_l(vout);
+        if (opaque->pending_window)
+            g_anw.release(opaque->pending_window);
+        opaque->pending_window = window;
+        opaque->window_changed = true;
+        SDL_UnlockMutex(vout->mutex);
+        return;
+    }
 
+    SDL_VoutAndroid_invalidateAllBuffers(vout);
     if (opaque->native_window && g_anw.ok) {
         g_anw.release(opaque->native_window);
         opaque->native_window = NULL;
@@ -570,13 +597,6 @@ void SDL_VoutAndroid_SetAndroidSurface(JNIEnv *env, SDL_Vout *vout, jobject andr
         (*env)->ExceptionClear(env);
         opaque->surface_ref = NULL;
         ALOGE("legacy Surface: NewGlobalRef failed");
-        return;
-    }
-
-    if (SDL_Android_GetApiLevel() >= IJK_API_9_GINGERBREAD && anw_resolve()) {
-        opaque->native_window = g_anw.fromSurface(env, android_surface);
-        if (!opaque->native_window)
-            ALOGE("legacy Surface: ANativeWindow_fromSurface failed");
         return;
     }
 

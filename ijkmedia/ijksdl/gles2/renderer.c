@@ -73,6 +73,12 @@ void IJK_GLES2_Renderer_reset(IJK_GLES2_Renderer *renderer)
             glDeleteTextures(1, &renderer->plane_textures[i]);
             renderer->plane_textures[i] = 0;
         }
+#if IJK_BENCHMARK_PLAYBACK
+        if (renderer->bench_second_textures[i]) {
+            glDeleteTextures(1, &renderer->bench_second_textures[i]);
+            renderer->bench_second_textures[i] = 0;
+        }
+#endif
     }
 }
 
@@ -223,6 +229,18 @@ static void IJK_GLES2_Renderer_Vertices_reset(IJK_GLES2_Renderer *renderer)
 
 static void IJK_GLES2_Renderer_Vertices_apply(IJK_GLES2_Renderer *renderer)
 {
+    if (renderer->has_video_rect) {
+        const GLfloat *r = renderer->video_rect;
+        GLfloat left = 2.f * r[0] - 1.f;
+        GLfloat right = left + 2.f * r[2];
+        GLfloat top = 1.f - 2.f * r[1];
+        GLfloat bottom = top - 2.f * r[3];
+        renderer->vertices[0] = renderer->vertices[4] = left;
+        renderer->vertices[2] = renderer->vertices[6] = right;
+        renderer->vertices[1] = renderer->vertices[3] = bottom;
+        renderer->vertices[5] = renderer->vertices[7] = top;
+        return;
+    }
     switch (renderer->gravity) {
         case IJK_GLES2_GRAVITY_RESIZE_ASPECT:
             break;
@@ -290,6 +308,20 @@ static void IJK_GLES2_Renderer_Vertices_reloadVertex(IJK_GLES2_Renderer *rendere
 #define IJK_GLES2_GRAVITY_RESIZE_ASPECT_FILL    (2) // Preserve aspect ratio; fill layer bounds.
 #define IJK_GLES2_GRAVITY_MAX                   (2)
 
+void IJK_GLES2_Renderer_setVideoRect(IJK_GLES2_Renderer *renderer, const float *rect)
+{
+    if (!rect) {
+        if (renderer->has_video_rect) renderer->vertices_changed = 1;
+        renderer->has_video_rect = 0;
+        return;
+    }
+    if (renderer->has_video_rect && !memcmp(renderer->video_rect, rect, sizeof(renderer->video_rect)))
+        return;
+    memcpy(renderer->video_rect, rect, sizeof(renderer->video_rect));
+    renderer->has_video_rect = 1;
+    renderer->vertices_changed = 1;
+}
+
 GLboolean IJK_GLES2_Renderer_setGravity(IJK_GLES2_Renderer *renderer, int gravity, GLsizei layer_width, GLsizei layer_height)
 {
     if (renderer->gravity != gravity && gravity >= IJK_GLES2_GRAVITY_MIN && gravity <= IJK_GLES2_GRAVITY_MAX)
@@ -321,15 +353,10 @@ static void IJK_GLES2_Renderer_TexCoords_reset(IJK_GLES2_Renderer *renderer)
 
 static void IJK_GLES2_Renderer_TexCoords_cropRight(IJK_GLES2_Renderer *renderer, GLfloat cropRight)
 {
-    ALOGE("IJK_GLES2_Renderer_TexCoords_cropRight\n");
     renderer->texcoords[0] = 0.0f;
-    renderer->texcoords[1] = 1.0f;
     renderer->texcoords[2] = 1.0f - cropRight;
-    renderer->texcoords[3] = 1.0f;
     renderer->texcoords[4] = 0.0f;
-    renderer->texcoords[5] = 0.0f;
     renderer->texcoords[6] = 1.0f - cropRight;
-    renderer->texcoords[7] = 0.0f;
 }
 
 static void IJK_GLES2_Renderer_TexCoords_reloadVertex(IJK_GLES2_Renderer *renderer)
@@ -371,8 +398,6 @@ GLboolean IJK_GLES2_Renderer_renderOverlay(IJK_GLES2_Renderer *renderer, SDL_Vou
     if (!renderer || !renderer->func_uploadTexture)
         return GL_FALSE;
 
-    glClear(GL_COLOR_BUFFER_BIT);               IJK_GLES2_checkError_TRACE("glClear");
-
     GLsizei visible_width  = renderer->frame_width;
     GLsizei visible_height = renderer->frame_height;
     if (overlay) {
@@ -393,7 +418,14 @@ GLboolean IJK_GLES2_Renderer_renderOverlay(IJK_GLES2_Renderer *renderer, SDL_Vou
 
         renderer->last_buffer_width = renderer->func_getBufferWidth(renderer, overlay);
 
-        if (!renderer->func_uploadTexture(renderer, overlay))
+#if IJK_BENCHMARK_PLAYBACK
+        overlay->bench_render.upload_start = ijk_bench_stamp();
+#endif
+        GLboolean uploaded = renderer->func_uploadTexture(renderer, overlay);
+#if IJK_BENCHMARK_PLAYBACK
+        overlay->bench_render.upload_end = ijk_bench_stamp();
+#endif
+        if (!uploaded)
             return GL_FALSE;
     } else {
         // NULL overlay means force reload vertice
@@ -402,10 +434,8 @@ GLboolean IJK_GLES2_Renderer_renderOverlay(IJK_GLES2_Renderer *renderer, SDL_Vou
 
     GLsizei buffer_width = renderer->last_buffer_width;
     if (renderer->vertices_changed ||
-        (buffer_width > 0 &&
-         buffer_width > visible_width &&
-         buffer_width != renderer->buffer_width &&
-         visible_width != renderer->visible_width)){
+        (buffer_width > 0 && (buffer_width != renderer->buffer_width ||
+                              visible_width != renderer->visible_width))) {
 
         renderer->vertices_changed = 0;
 
@@ -415,14 +445,18 @@ GLboolean IJK_GLES2_Renderer_renderOverlay(IJK_GLES2_Renderer *renderer, SDL_Vou
         renderer->buffer_width  = buffer_width;
         renderer->visible_width = visible_width;
 
-        GLsizei padding_pixels     = buffer_width - visible_width;
-        GLfloat padding_normalized = ((GLfloat)padding_pixels) / buffer_width;
+        GLfloat padding_normalized = 0.0f;
+        if (buffer_width > visible_width && visible_width > 0)
+            padding_normalized = (GLfloat)(buffer_width - visible_width) / buffer_width;
 
-        IJK_GLES2_Renderer_TexCoords_reset(renderer);
+        // Keep vertical padding coordinates supplied by the texture uploader.
         IJK_GLES2_Renderer_TexCoords_cropRight(renderer, padding_normalized);
         IJK_GLES2_Renderer_TexCoords_reloadVertex(renderer);
     }
 
+    if (renderer->vertices[0] > -1.0f || renderer->vertices[1] > -1.0f ||
+        renderer->vertices[6] < 1.0f || renderer->vertices[7] < 1.0f)
+        glClear(GL_COLOR_BUFFER_BIT);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);      IJK_GLES2_checkError_TRACE("glDrawArrays");
 
     return GL_TRUE;

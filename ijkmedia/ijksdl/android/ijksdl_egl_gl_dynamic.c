@@ -20,8 +20,9 @@
 
 static pthread_once_t g_once = PTHREAD_ONCE_INIT;
 static bool g_ready = false;
+int32_t (*ijk_dyn_ANativeWindow_getHeight)(struct ANativeWindow *);
 
-/* storage for the function pointers declared (extern) in the header */
+/* Storage for the EGL, GLES2, and native-window entry points. */
 #define IJK_DYN_DEF(ret, name, params) ret (*ijk_dyn_##name) params;
 IJK_EGL_DYN_LIST(IJK_DYN_DEF)
 IJK_GL_DYN_LIST(IJK_DYN_DEF)
@@ -45,6 +46,8 @@ static void egl_gl_dynamic_resolve(void)
     libs[0] = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
     libs[1] = dlopen("libGLESv2.so", RTLD_LAZY | RTLD_LOCAL);
     libs[2] = dlopen("libandroid.so", RTLD_LAZY | RTLD_LOCAL);
+    if (libs[2])
+        ijk_dyn_ANativeWindow_getHeight = dlsym(libs[2], "ANativeWindow_getHeight");
 
     if (!libs[0] || !libs[1]) {
         ALOGI("eglgles-dyn: GLES libraries unavailable on this API level "

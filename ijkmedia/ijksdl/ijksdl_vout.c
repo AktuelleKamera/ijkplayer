@@ -26,6 +26,9 @@
 #include <stdlib.h>
 
 #include <assert.h>
+#ifdef __ANDROID__
+#include "android/ijksdl_android_jni.h"
+#endif
 #if defined(__ANDROID__) && !defined(IJK_ANDROID_LEGACY_SURFACE)
 #include <android/native_window_jni.h>
 #endif
@@ -35,6 +38,14 @@ void SDL_VoutFree(SDL_Vout *vout)
     if (!vout)
         return;
 
+#ifdef __ANDROID__
+    if (vout->shared_danmaku) {
+        JNIEnv *env = NULL;
+        if (SDL_JNI_SetupThreadEnv(&env) == JNI_OK)
+            (*env)->DeleteGlobalRef(env, vout->shared_danmaku);
+        vout->shared_danmaku = NULL;
+    }
+#endif
     if (vout->free_l) {
         vout->free_l(vout);
     } else {

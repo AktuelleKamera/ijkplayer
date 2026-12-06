@@ -28,15 +28,18 @@ static const char g_shader[] = IJK_GLES_STRING(
     uniform   lowp  sampler2D us2_SamplerX;
     uniform   lowp  sampler2D us2_SamplerY;
     uniform   lowp  sampler2D us2_SamplerZ;
+    uniform highp vec2 um2_RightEdge;
 
     void main()
     {
         mediump vec3 yuv;
         lowp    vec3 rgb;
 
-        yuv.x = (texture2D(us2_SamplerX, vv2_Texcoord).r - (16.0 / 255.0));
-        yuv.y = (texture2D(us2_SamplerY, vv2_Texcoord).r - 0.5);
-        yuv.z = (texture2D(us2_SamplerZ, vv2_Texcoord).r - 0.5);
+        highp vec2 luma = vec2(min(vv2_Texcoord.x, um2_RightEdge.x), vv2_Texcoord.y);
+        highp vec2 chroma = vec2(min(vv2_Texcoord.x, um2_RightEdge.y), vv2_Texcoord.y);
+        yuv.x = (texture2D(us2_SamplerX, luma).r - (16.0 / 255.0));
+        yuv.y = (texture2D(us2_SamplerY, chroma).r - 0.5);
+        yuv.z = (texture2D(us2_SamplerZ, chroma).r - 0.5);
         rgb = um3_ColorConversion * yuv;
         gl_FragColor = vec4(rgb, 1);
     }

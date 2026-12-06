@@ -62,9 +62,11 @@
     X(void,            glPixelStorei,         (GLenum, GLint)) \
     X(void,            glShaderSource,        (GLuint, GLsizei, const GLchar **, const GLint *)) \
     X(void,            glTexImage2D,          (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *)) \
+    X(void,            glTexSubImage2D,       (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const GLvoid *)) \
     X(void,            glTexParameterf,       (GLenum, GLenum, GLfloat)) \
     X(void,            glTexParameteri,       (GLenum, GLenum, GLint)) \
     X(void,            glUniform1i,           (GLint, GLint)) \
+    X(void,            glUniform2f,           (GLint, GLfloat, GLfloat)) \
     X(void,            glUniformMatrix3fv,    (GLint, GLsizei, GLboolean, const GLfloat *)) \
     X(void,            glUniformMatrix4fv,    (GLint, GLsizei, GLboolean, const GLfloat *)) \
     X(void,            glUseProgram,          (GLuint)) \
@@ -133,15 +135,19 @@ IJK_ANW_DYN_LIST(IJK_DYN_DECL)
 #define glPixelStorei           ijk_dyn_glPixelStorei
 #define glShaderSource          ijk_dyn_glShaderSource
 #define glTexImage2D            ijk_dyn_glTexImage2D
+#define glTexSubImage2D         ijk_dyn_glTexSubImage2D
 #define glTexParameterf         ijk_dyn_glTexParameterf
 #define glTexParameteri         ijk_dyn_glTexParameteri
 #define glUniform1i             ijk_dyn_glUniform1i
+#define glUniform2f             ijk_dyn_glUniform2f
 #define glUniformMatrix3fv      ijk_dyn_glUniformMatrix3fv
 #define glUniformMatrix4fv      ijk_dyn_glUniformMatrix4fv
 #define glUseProgram            ijk_dyn_glUseProgram
 #define glVertexAttribPointer   ijk_dyn_glVertexAttribPointer
 
 #define ANativeWindow_getWidth            ijk_dyn_ANativeWindow_getWidth
+extern int32_t (*ijk_dyn_ANativeWindow_getHeight)(struct ANativeWindow *);
+#define ANativeWindow_getHeight           ijk_dyn_ANativeWindow_getHeight
 #define ANativeWindow_getFormat           ijk_dyn_ANativeWindow_getFormat
 #define ANativeWindow_setBuffersGeometry  ijk_dyn_ANativeWindow_setBuffersGeometry
 

@@ -30,6 +30,10 @@
 #include "ijksdl_mutex.h"
 #include "ijksdl_video.h"
 #include "ffmpeg/ijksdl_inc_ffmpeg.h"
+#include "ijksdl_benchmark.h"
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 typedef struct SDL_VoutOverlay_Opaque SDL_VoutOverlay_Opaque;
 typedef struct SDL_VoutOverlay SDL_VoutOverlay;
@@ -45,6 +49,9 @@ struct SDL_VoutOverlay {
 
     int sar_num;
     int sar_den;
+#ifdef __ANDROID__
+    int64_t presentation_ms;
+#endif
 
     SDL_Class               *opaque_class;
     SDL_VoutOverlay_Opaque  *opaque;
@@ -55,6 +62,9 @@ struct SDL_VoutOverlay {
     void    (*unref)(SDL_VoutOverlay *overlay);
 
     int     (*func_fill_frame)(SDL_VoutOverlay *overlay, const AVFrame *frame);
+#if IJK_BENCHMARK_PLAYBACK
+    IJK_BenchRender bench_render; /* only touched by the display thread */
+#endif
 };
 
 typedef struct SDL_Vout_Opaque SDL_Vout_Opaque;
@@ -69,6 +79,11 @@ struct SDL_Vout {
     int (*display_overlay)(SDL_Vout *vout, SDL_VoutOverlay *overlay);
 
     Uint32 overlay_format;
+#ifdef __ANDROID__
+    jobject shared_danmaku;
+    jmethodID shared_danmaku_draw;
+    float video_rect[4]; /* x, y, width, height, relative to the full surface */
+#endif
 };
 
 void SDL_VoutFree(SDL_Vout *vout);

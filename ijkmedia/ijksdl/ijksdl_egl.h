@@ -33,6 +33,7 @@
 #include "ijksdl_class.h"
 
 typedef struct SDL_VoutOverlay SDL_VoutOverlay;
+typedef struct SDL_Vout SDL_Vout;
 typedef struct IJK_EGL_Opaque  IJK_EGL_Opaque;
 
 #if 0
@@ -66,6 +67,10 @@ void        IJK_EGL_free(IJK_EGL *egl);
 void        IJK_EGL_freep(IJK_EGL **egl);
 
 EGLBoolean  IJK_EGL_display(IJK_EGL* egl, EGLNativeWindowType window, SDL_VoutOverlay *overlay);
+EGLBoolean  IJK_EGL_displayWithFormat(IJK_EGL *egl, EGLNativeWindowType window,
+                                      SDL_VoutOverlay *overlay, unsigned int output_format);
+EGLBoolean  IJK_EGL_displayWithVout(IJK_EGL *egl, EGLNativeWindowType window,
+                                   SDL_VoutOverlay *overlay, SDL_Vout *vout);
 void        IJK_EGL_terminate(IJK_EGL* egl);
 
 #endif

@@ -37,11 +37,14 @@ typedef struct SDL_VoutOverlay SDL_VoutOverlay;
  * Common
  */
 
-#ifdef DEBUG
+#ifdef NDEBUG
 #define IJK_GLES2_checkError_TRACE(op)
-#define IJK_GLES2_checkError_DEBUG(op)
 #else
 #define IJK_GLES2_checkError_TRACE(op) IJK_GLES2_checkError(op) 
+#endif
+#ifdef DEBUG
+#define IJK_GLES2_checkError_DEBUG(op)
+#else
 #define IJK_GLES2_checkError_DEBUG(op) IJK_GLES2_checkError(op)
 #endif
 
@@ -72,5 +75,6 @@ GLboolean IJK_GLES2_Renderer_renderOverlay(IJK_GLES2_Renderer *renderer, SDL_Vou
 #define IJK_GLES2_GRAVITY_RESIZE_ASPECT         (1) // Preserve aspect ratio; fit within view bounds.
 #define IJK_GLES2_GRAVITY_RESIZE_ASPECT_FILL    (2) // Preserve aspect ratio; fill view bounds.
 GLboolean IJK_GLES2_Renderer_setGravity(IJK_GLES2_Renderer *renderer, int gravity, GLsizei view_width, GLsizei view_height);
+void IJK_GLES2_Renderer_setVideoRect(IJK_GLES2_Renderer *renderer, const float *rect);
 
 #endif

@@ -25,15 +25,38 @@
 
 #include <stdlib.h>
 #include <stdbool.h>
+#include <unistd.h>
 #include "ijksdl/ijksdl_gles2.h"
 #include "ijksdl/ijksdl_log.h"
 #include "ijksdl/ijksdl_vout.h"
+#include "ijksdl/ijksdl_timer.h"
+#include "ijksdl/ijksdl_fourcc.h"
 #include "ijksdl/gles2/internal.h"
+#ifdef __ANDROID__
+#include "android/ijksdl_android_jni.h"
+#if !defined(IJK_ANDROID_LEGACY_SURFACE)
+#include <android/native_window.h>
+#endif
+#endif
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+#include <dlfcn.h>
+#include <sys/system_properties.h>
+#endif
 
 #define IJK_EGL_RENDER_BUFFER 0
 
 typedef struct IJK_EGL_Opaque {
     IJK_GLES2_Renderer *renderer;
+    Uint64 bind_ms, render_ms, swap_ms, unbind_ms;
+    unsigned frame_count;
+    unsigned surface_size_frames;
+    int fixed_size;
+    int retain_context;
+    int render_tid;
+    unsigned int output_format;
+    int shared_surface;
+    unsigned context_generation;
+    int shared_rect_logged;
 } IJK_EGL_Opaque;
 
 static EGLBoolean IJK_EGL_isValid(IJK_EGL* egl)
@@ -70,6 +93,10 @@ void IJK_EGL_terminate(IJK_EGL* egl)
     egl->context = EGL_NO_CONTEXT;
     egl->surface = EGL_NO_SURFACE;
     egl->display = EGL_NO_DISPLAY;
+    egl->opaque->fixed_size = 0;
+    egl->opaque->surface_size_frames = 0;
+    egl->opaque->retain_context = 0;
+    egl->opaque->render_tid = 0;
 }
 
 static int IJK_EGL_getSurfaceWidth(IJK_EGL* egl)
@@ -94,7 +121,7 @@ static int IJK_EGL_getSurfaceHeight(IJK_EGL* egl)
     return height;
 }
 
-static EGLBoolean IJK_EGL_setSurfaceSize(IJK_EGL* egl, int width, int height)
+static EGLBoolean IJK_EGL_updateSurfaceSize(IJK_EGL* egl)
 {
     if (!IJK_EGL_isValid(egl))
         return EGL_FALSE;
@@ -103,41 +130,29 @@ static EGLBoolean IJK_EGL_setSurfaceSize(IJK_EGL* egl, int width, int height)
     egl->width  = IJK_EGL_getSurfaceWidth(egl);
     egl->height = IJK_EGL_getSurfaceHeight(egl);
 
-    if (width != egl->width || height != egl->height) {
-        int format = ANativeWindow_getFormat(egl->window);
-        ALOGI("ANativeWindow_setBuffersGeometry(w=%d,h=%d) -> (w=%d,h=%d);",
-            egl->width, egl->height,
-            width, height);
-        int ret = ANativeWindow_setBuffersGeometry(egl->window, width, height, format);
-        if (ret) {
-            ALOGE("[EGL] ANativeWindow_setBuffersGeometry() returned error %d", ret);
-            return EGL_FALSE;
-        }
-
-        egl->width  = IJK_EGL_getSurfaceWidth(egl);
-        egl->height = IJK_EGL_getSurfaceHeight(egl);
-        return (egl->width && egl->height) ? EGL_TRUE : EGL_FALSE;
-    }
-
-    return EGL_TRUE;
+    return (egl->width > 0 && egl->height > 0) ? EGL_TRUE : EGL_FALSE;
 #else
     // FIXME: other platform?
 #endif
     return EGL_FALSE;
 }
 
-static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window)
+static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
+                                     const SDL_VoutOverlay *overlay, unsigned int output_format,
+                                     int shared_surface)
 {
     if (window && window == egl->window &&
         egl->display &&
         egl->surface &&
-        egl->context) {
+        egl->context && egl->opaque->output_format == output_format &&
+        egl->opaque->shared_surface == shared_surface) {
 
+        if (egl->opaque->retain_context && egl->opaque->render_tid == gettid())
+            return EGL_TRUE;
         if (!eglMakeCurrent(egl->display, egl->surface, egl->surface, egl->context)) {
             ALOGE("[EGL] elgMakeCurrent() failed (cached)\n");
             return EGL_FALSE;
         }
-
         return EGL_TRUE;
     }
 
@@ -176,9 +191,49 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window)
         EGL_NONE
     };
 
+    int prefer_rgb565 = output_format == SDL_FCC__GLES2_RGB565;
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+    char platform[PROP_VALUE_MAX] = {0};
+    void *libc = dlopen("libc.so", RTLD_NOW);
+    int (*property_get)(const char *, char *) = libc ? dlsym(libc, "__system_property_get") : NULL;
+    /* Tall output uses the layout-sized surface. The fixed-size RGB565
+     * path on Gingerbread can corrupt portrait buffers. */
+    if (output_format == SDL_FCC__GLES2)
+        prefer_rgb565 = property_get && property_get("ro.board.platform", platform) > 0 &&
+                        !strcmp(platform, "msm7k");
+    if (libc)
+        dlclose(libc);
+#endif
     EGLConfig config;
-    EGLint numConfig;
-    if (!eglChooseConfig(display, configAttribs, &config, 1, &numConfig)) {
+    EGLint numConfig = 0;
+    if (prefer_rgb565 || output_format == SDL_FCC__GLES2_RGBA8888) {
+        const EGLint color_attribs[] = {
+            EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+            EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+            EGL_RED_SIZE, prefer_rgb565 ? 5 : 8,
+            EGL_GREEN_SIZE, prefer_rgb565 ? 6 : 8,
+            EGL_BLUE_SIZE, prefer_rgb565 ? 5 : 8,
+            EGL_ALPHA_SIZE, prefer_rgb565 ? 0 : 8,
+            EGL_BUFFER_SIZE, prefer_rgb565 ? 16 : 32,
+            EGL_NONE
+        };
+        EGLConfig candidates[32];
+        EGLint count = 0;
+        if (eglChooseConfig(display, color_attribs, candidates, 32, &count)) {
+            for (int i = 0; i < count && i < 32; ++i) {
+                EGLint visual = 0;
+                if (eglGetConfigAttrib(display, candidates[i], EGL_NATIVE_VISUAL_ID, &visual) &&
+                    visual == (prefer_rgb565 ? 4 : 1)) {
+                    config = candidates[i];
+                    numConfig = 1;
+                    break;
+                }
+            }
+        }
+        if (!numConfig && output_format != SDL_FCC__GLES2)
+            ALOGW("[EGL] %s unavailable, using the default color config", prefer_rgb565 ? "RGB565" : "RGBA8888");
+    }
+    if (!numConfig && (!eglChooseConfig(display, configAttribs, &config, 1, &numConfig) || !numConfig)) {
         ALOGE("[EGL] eglChooseConfig failed\n");
         eglTerminate(display);
         return EGL_FALSE;
@@ -193,15 +248,48 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window)
             return EGL_FALSE;
         }
 
-        int32_t width  = ANativeWindow_getWidth(window);
-        int32_t height = ANativeWindow_getWidth(window);
-        ALOGI("[EGL] ANativeWindow_setBuffersGeometry(f=%d);", native_visual_id);
+        int width = 0;
+        int height = 0;
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+        if (!shared_surface && native_visual_id == 4 && overlay && overlay->w >= overlay->h && overlay->w > 0 && overlay->w <= 640 &&
+            overlay->h > 0 && overlay->h <= 640) {
+            width = overlay->w;
+            height = overlay->h;
+            int window_width = ANativeWindow_getWidth(window);
+            int window_height = ANativeWindow_getHeight ? ANativeWindow_getHeight(window) : 0;
+            if (window_width > 0 && window_height > 0) {
+                if (width > window_width) {
+                    height = (height * window_width + width / 2) / width;
+                    width = window_width;
+                }
+                if (height > window_height) {
+                    width = (width * window_height + height / 2) / height;
+                    height = window_height;
+                }
+                if (width < 1 || height < 1)
+                    width = height = 0;
+            }
+        }
+#endif
         int ret = ANativeWindow_setBuffersGeometry(window, width, height, native_visual_id);
+        if (ret && width) {
+            width = height = 0;
+            ret = ANativeWindow_setBuffersGeometry(window, width, height, native_visual_id);
+        }
+        ALOGI("[EGL] ANativeWindow_setBuffersGeometry(%d x %d, f=%d)", width, height, native_visual_id);
         if (ret) {
             ALOGE("[EGL] ANativeWindow_setBuffersGeometry(format) returned error %d", ret);
             eglTerminate(display);
             return EGL_FALSE;
         }
+        egl->opaque->fixed_size = width != 0;
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+        /* The legacy vout applies surface changes on the render thread.
+         * Keep the context current even with a layout-sized portrait surface. */
+        egl->opaque->retain_context = shared_surface || egl->opaque->fixed_size ||
+                                      (overlay && overlay->h > overlay->w);
+#endif
+        egl->width = egl->height = 0;
     }
 #endif
 
@@ -227,6 +315,7 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window)
         eglTerminate(display);
         return EGL_FALSE;
     }
+
 
 #if 0
 #if defined(__ANDROID__)
@@ -262,6 +351,10 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window)
     egl->context = context;
     egl->surface = surface;
     egl->display = display;
+    egl->opaque->output_format = output_format;
+    egl->opaque->shared_surface = shared_surface;
+    egl->opaque->shared_rect_logged = 0;
+    ++egl->opaque->context_generation;
     return EGL_TRUE;
 }
 
@@ -291,16 +384,25 @@ static EGLBoolean IJK_EGL_prepareRenderer(IJK_EGL* egl, SDL_VoutOverlay *overlay
         }
     }
 
-    if (!IJK_EGL_setSurfaceSize(egl, overlay->w, overlay->h)) {
-        ALOGE("[EGL] IJK_EGL_setSurfaceSize(%d, %d) failed\n", overlay->w, overlay->h);
-        return EGL_FALSE;
+    /* A fixed-size legacy SurfaceView can still be resized by Android. Check
+     * periodically, without querying the EGL driver twice on every frame. */
+    if (!opaque->fixed_size || !egl->width || !egl->height ||
+        (++opaque->surface_size_frames & 7) == 0) {
+        int previous_width = egl->width;
+        int previous_height = egl->height;
+        if (!IJK_EGL_updateSurfaceSize(egl)) {
+            ALOGE("[EGL] Could not query the output surface size\n");
+            return EGL_FALSE;
+        }
+        if (previous_width != egl->width || previous_height != egl->height) {
+            glViewport(0, 0, egl->width, egl->height);
+            IJK_GLES2_checkError_TRACE("glViewport");
+        }
     }
-
-    glViewport(0, 0, egl->width, egl->height);  IJK_GLES2_checkError_TRACE("glViewport");
     return EGL_TRUE;
 }
 
-static EGLBoolean IJK_EGL_display_internal(IJK_EGL* egl, EGLNativeWindowType window, SDL_VoutOverlay *overlay)
+static EGLBoolean IJK_EGL_display_internal(IJK_EGL* egl, SDL_VoutOverlay *overlay, SDL_Vout *vout)
 {
     IJK_EGL_Opaque *opaque = egl->opaque;
 
@@ -309,17 +411,68 @@ static EGLBoolean IJK_EGL_display_internal(IJK_EGL* egl, EGLNativeWindowType win
         return EGL_FALSE;
     }
 
+#ifdef __ANDROID__
+    int shared = vout && vout->shared_danmaku;
+    if (shared) IJK_GLES2_Renderer_setVideoRect(opaque->renderer, vout->video_rect);
+    if (shared && !opaque->shared_rect_logged) {
+        const float *r = vout->video_rect;
+        int x = (int)(r[0] * egl->width);
+        int y = (int)((1.f - r[1] - r[3]) * egl->height);
+        int w = FFMAX(1, (int)(r[2] * egl->width + .5f));
+        int h = FFMAX(1, (int)(r[3] * egl->height + .5f));
+        if (w != egl->width || h != egl->height) {
+            ALOGI("BiliShared canvas=%dx%d video=%d,%d,%d,%d", egl->width, egl->height, x, y, w, h);
+            opaque->shared_rect_logged = 1;
+        }
+    }
+#endif
     if (!IJK_GLES2_Renderer_renderOverlay(opaque->renderer, overlay)) {
         ALOGE("[EGL] IJK_GLES2_render failed\n");
         return EGL_FALSE; 
     }
 
-    eglSwapBuffers(egl->display, egl->surface);
+#ifdef __ANDROID__
+    JNIEnv *env = NULL;
+    if (shared && SDL_JNI_SetupThreadEnv(&env) == JNI_OK) {
+        jboolean touched = (*env)->CallBooleanMethod(env, vout->shared_danmaku, vout->shared_danmaku_draw,
+                (jlong)overlay->presentation_ms, (jint)egl->width, (jint)egl->height,
+                (jint)opaque->context_generation);
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            touched = JNI_TRUE;
+        }
+        if (touched) {
+            glDisable(GL_BLEND);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glActiveTexture(GL_TEXTURE0);
+            glUseProgram(opaque->renderer->program);
+            glUniform1i(opaque->renderer->us2_sampler[0], 0);
+            glUniform1i(opaque->renderer->us2_sampler[1], 1);
+            glUniform1i(opaque->renderer->us2_sampler[2], 2);
+            glVertexAttribPointer(opaque->renderer->av4_position, 2, GL_FLOAT, GL_FALSE, 0,
+                                  opaque->renderer->vertices);
+            glEnableVertexAttribArray(opaque->renderer->av4_position);
+            glVertexAttribPointer(opaque->renderer->av2_texcoord, 2, GL_FLOAT, GL_FALSE, 0,
+                                  opaque->renderer->texcoords);
+            glEnableVertexAttribArray(opaque->renderer->av2_texcoord);
+        }
+    }
+#endif
+    Uint64 before_swap = SDL_GetTickHR();
+#if IJK_BENCHMARK_PLAYBACK
+    overlay->bench_render.swap_start = ijk_bench_stamp();
+#endif
+    EGLBoolean swapped = eglSwapBuffers(egl->display, egl->surface);
+#if IJK_BENCHMARK_PLAYBACK
+    overlay->bench_render.swap_end = ijk_bench_stamp();
+#endif
+    opaque->swap_ms += SDL_GetTickHR() - before_swap;
 
-    return EGL_TRUE;
+    return swapped;
 }
 
-EGLBoolean IJK_EGL_display(IJK_EGL* egl, EGLNativeWindowType window, SDL_VoutOverlay *overlay)
+static EGLBoolean display_with_vout(IJK_EGL *egl, EGLNativeWindowType window,
+                                    SDL_VoutOverlay *overlay, unsigned int output_format, SDL_Vout *vout)
 {
     EGLBoolean ret = EGL_FALSE;
     if (!egl)
@@ -329,13 +482,51 @@ EGLBoolean IJK_EGL_display(IJK_EGL* egl, EGLNativeWindowType window, SDL_VoutOve
     if (!opaque)
         return EGL_FALSE;
 
-    if (!IJK_EGL_makeCurrent(egl, window))
+    Uint64 start = SDL_GetTickHR();
+    int shared_surface = 0;
+#ifdef __ANDROID__
+    shared_surface = vout && vout->shared_danmaku;
+#endif
+    if (!IJK_EGL_makeCurrent(egl, window, overlay, output_format, shared_surface))
         return EGL_FALSE;
 
-    ret = IJK_EGL_display_internal(egl, window, overlay);
-    eglMakeCurrent(egl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    eglReleaseThread(); // FIXME: call at thread exit
+    opaque->render_tid = gettid();
+    Uint64 bound = SDL_GetTickHR();
+    Uint64 old_swap = opaque->swap_ms;
+    ret = IJK_EGL_display_internal(egl, overlay, vout);
+    Uint64 rendered = SDL_GetTickHR();
+    if (!opaque->retain_context) {
+        eglMakeCurrent(egl->display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        eglReleaseThread();
+    }
+    opaque->bind_ms += bound - start;
+    opaque->render_ms += rendered - bound - (opaque->swap_ms - old_swap);
+    opaque->unbind_ms += SDL_GetTickHR() - rendered;
+    if (++opaque->frame_count == 60) {
+        ALOGI("[EGL] 60 frames, ms bind=%u render=%u swap=%u unbind=%u",
+              (unsigned)opaque->bind_ms, (unsigned)opaque->render_ms,
+              (unsigned)opaque->swap_ms, (unsigned)opaque->unbind_ms);
+        opaque->bind_ms = opaque->render_ms = opaque->swap_ms = opaque->unbind_ms = 0;
+        opaque->frame_count = 0;
+    }
     return ret;
+}
+
+EGLBoolean IJK_EGL_displayWithFormat(IJK_EGL *egl, EGLNativeWindowType window,
+                                     SDL_VoutOverlay *overlay, unsigned int output_format)
+{
+    return display_with_vout(egl, window, overlay, output_format, NULL);
+}
+
+EGLBoolean IJK_EGL_displayWithVout(IJK_EGL *egl, EGLNativeWindowType window,
+                                   SDL_VoutOverlay *overlay, SDL_Vout *vout)
+{
+    return display_with_vout(egl, window, overlay, vout->overlay_format, vout);
+}
+
+EGLBoolean IJK_EGL_display(IJK_EGL *egl, EGLNativeWindowType window, SDL_VoutOverlay *overlay)
+{
+    return IJK_EGL_displayWithFormat(egl, window, overlay, SDL_FCC__GLES2);
 }
 
 void IJK_EGL_releaseWindow(IJK_EGL* egl)

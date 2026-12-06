@@ -175,15 +175,15 @@ static int func_display_overlay_l(SDL_Vout *vout, SDL_VoutOverlay *overlay)
     case SDL_FCC_I444P10LE: {
         // only GLES support
         if (opaque->egl)
-            return IJK_EGL_display(opaque->egl, native_window, overlay);
+            return IJK_EGL_displayWithVout(opaque->egl, native_window, overlay, vout);
         break;
     }
     case SDL_FCC_YV12:
     case SDL_FCC_RV16:
     case SDL_FCC_RV32: {
         // both GLES & ANativeWindow support
-        if (vout->overlay_format == SDL_FCC__GLES2 && opaque->egl)
-            return IJK_EGL_display(opaque->egl, native_window, overlay);
+        if (SDL_FCC_IsGLES2(vout->overlay_format) && opaque->egl)
+            return IJK_EGL_displayWithVout(opaque->egl, native_window, overlay, vout);
         break;
     }
     }

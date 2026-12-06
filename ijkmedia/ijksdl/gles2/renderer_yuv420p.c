@@ -20,6 +20,7 @@
  */
 
 #include "internal.h"
+#include <string.h>
 
 static GLboolean yuv420p_use(IJK_GLES2_Renderer *renderer)
 {
@@ -34,12 +35,10 @@ static GLboolean yuv420p_use(IJK_GLES2_Renderer *renderer)
     for (int i = 0; i < 3; ++i) {
         glActiveTexture(GL_TEXTURE0 + i);
         glBindTexture(GL_TEXTURE_2D, renderer->plane_textures[i]);
-
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
         glUniform1i(renderer->us2_sampler[i], i);
     }
 
@@ -48,24 +47,67 @@ static GLboolean yuv420p_use(IJK_GLES2_Renderer *renderer)
     return GL_TRUE;
 }
 
+static GLsizei pot_size(GLsizei n)
+{
+    GLsizei size = 1;
+    while (size < n && size < 2048)
+        size <<= 1;
+    return size;
+}
+
+struct IJK_GLES2_Renderer_Opaque {
+    uint8_t *upload;
+    size_t capacity;
+    GLsizei width[3];
+    GLsizei height[3];
+    GLint right_edge_uniform;
+    GLfloat luma_right, chroma_right;
+    int supports_npot;
+#if IJK_BENCHMARK_PLAYBACK
+    GLsizei second_width[3], second_height[3];
+    unsigned next_texture_set;
+#endif
+};
+
+static void yuv420p_destroy(IJK_GLES2_Renderer *renderer)
+{
+    free(renderer->opaque->upload);
+    free(renderer->opaque);
+}
+
 static GLsizei yuv420p_getBufferWidth(IJK_GLES2_Renderer *renderer, SDL_VoutOverlay *overlay)
 {
     if (!overlay)
         return 0;
 
-    return overlay->pitches[0] / 1;
+    return overlay->pitches[0];
 }
 
 static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOverlay *overlay)
 {
-    if (!renderer || !overlay)
+    if (!renderer || !overlay || overlay->planes != 3 ||
+        overlay->w <= 0 || overlay->h <= 0 || overlay->h > 2048)
         return GL_FALSE;
 
-          int     planes[3]    = { 0, 1, 2 };
-    const GLsizei widths[3]    = { overlay->pitches[0], overlay->pitches[1], overlay->pitches[2] };
-    const GLsizei heights[3]   = { overlay->h,          overlay->h / 2,      overlay->h / 2 };
-    const GLubyte *pixels[3]   = { overlay->pixels[0],  overlay->pixels[1],  overlay->pixels[2] };
+    static int s_last_log_w = -1, s_last_log_h = -1;
+    static int s_last_log_p0 = -1, s_last_log_p1 = -1, s_last_log_p2 = -1;
+    if (overlay->w != s_last_log_w || overlay->h != s_last_log_h
+            || overlay->pitches[0] != s_last_log_p0
+            || overlay->pitches[1] != s_last_log_p1
+            || overlay->pitches[2] != s_last_log_p2) {
+        s_last_log_w = overlay->w;
+        s_last_log_h = overlay->h;
+        s_last_log_p0 = overlay->pitches[0];
+        s_last_log_p1 = overlay->pitches[1];
+        s_last_log_p2 = overlay->pitches[2];
+        ALOGD("GLES2 lum pad-h fmt=%.4s(%x) w=%d h=%d pitch=%d/%d/%d ph=%d",
+              (const char *)&overlay->format, overlay->format,
+              overlay->w, overlay->h,
+              overlay->pitches[0], overlay->pitches[1], overlay->pitches[2],
+              pot_size(overlay->h));
+    }
 
+    int planes[3] = { 0, 1, 2 };
     switch (overlay->format) {
         case SDL_FCC_I420:
             break;
@@ -78,31 +120,147 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
             return GL_FALSE;
     }
 
+    const int src_w[3] = { overlay->w, (overlay->w + 1) / 2, (overlay->w + 1) / 2 };
+    const int src_h[3] = { overlay->h, (overlay->h + 1) / 2, (overlay->h + 1) / 2 };
+    IJK_GLES2_Renderer_Opaque *opaque = renderer->opaque;
+    GLsizei *width = opaque->width;
+    GLsizei *height = opaque->height;
+#if IJK_BENCHMARK_PLAYBACK
+    const GLuint *textures = NULL;
+    if (overlay->bench_render.texture_ring) {
+        if (!renderer->bench_second_textures[0]) {
+            glGenTextures(3, renderer->bench_second_textures);
+            for (int i = 0; i < 3; ++i) {
+                glActiveTexture(GL_TEXTURE0 + i);
+                glBindTexture(GL_TEXTURE_2D, renderer->bench_second_textures[i]);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            }
+            ALOGI("BiliBench texture_sets=2");
+        }
+        if (opaque->next_texture_set) {
+            width = opaque->second_width;
+            height = opaque->second_height;
+            textures = renderer->bench_second_textures;
+        } else {
+            textures = renderer->plane_textures;
+        }
+        opaque->next_texture_set ^= 1;
+    }
+#endif
+    const GLenum format = GL_LUMINANCE;
+    const int luma_pitch = overlay->pitches[0];
+    const int chroma_pitch = overlay->pitches[1];
+    const int direct = opaque->supports_npot &&
+                        !(overlay->h & 1) && !(overlay->w & 1) &&
+                        luma_pitch >= overlay->w && chroma_pitch * 2 == luma_pitch &&
+                        chroma_pitch == overlay->pitches[2];
+    const GLfloat luma_right = direct ? (src_w[0] - 0.5f) / luma_pitch : 1.0f;
+    const GLfloat chroma_right = direct ? (src_w[1] - 0.5f) / chroma_pitch : 1.0f;
+    if (luma_right != opaque->luma_right || chroma_right != opaque->chroma_right) {
+        glUniform2f(opaque->right_edge_uniform, luma_right, chroma_right);
+        opaque->luma_right = luma_right;
+        opaque->chroma_right = chroma_right;
+    }
+
     for (int i = 0; i < 3; ++i) {
         int plane = planes[i];
+        GLsizei tex_w = overlay->pitches[plane];
+        GLsizei tex_h = direct ? src_h[i] : pot_size(src_h[i]);
+        if (tex_w < src_w[i] || !overlay->pixels[plane])
+            return GL_FALSE;
+        const int resize = width[i] != tex_w || height[i] != tex_h;
+        // Linear filtering only reaches the first row beyond the active image.
+        const int upload_h = resize ? tex_h : src_h[i] + (src_h[i] < tex_h);
+        const uint8_t *src = overlay->pixels[plane];
+        glActiveTexture(GL_TEXTURE0 + i);
+#if IJK_BENCHMARK_PLAYBACK
+        if (textures)
+            glBindTexture(GL_TEXTURE_2D, textures[i]);
+#endif
+        if (!resize && (direct || tex_w == src_w[i])) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, src_h[i],
+                            format, GL_UNSIGNED_BYTE, src);
+            if (upload_h > src_h[i]) {
+                const uint8_t *last_row = src + (size_t)(src_h[i] - 1) * tex_w;
+                glTexSubImage2D(GL_TEXTURE_2D, 0, 0, src_h[i], tex_w, 1,
+                                format, GL_UNSIGNED_BYTE, last_row);
+            }
+            continue;
+        }
+        const uint8_t *pixels = src;
+        size_t need = (size_t)tex_w * upload_h;
 
-        glBindTexture(GL_TEXTURE_2D, renderer->plane_textures[i]);
+        if (!direct && (tex_w != src_w[i] || upload_h != src_h[i]) && opaque->capacity < need) {
+            uint8_t *p = realloc(opaque->upload, need);
+            if (!p) {
+                ALOGE("GLES2 POT allocation failed: %u", (unsigned)need);
+                return GL_FALSE;
+            }
+            opaque->upload = p;
+            opaque->capacity = need;
+        }
 
-        glTexImage2D(GL_TEXTURE_2D,
+        if (!direct && (tex_w != src_w[i] || upload_h != src_h[i])) {
+            uint8_t *dst = opaque->upload;
+            if (tex_w == src_w[i]) {
+                memcpy(dst, src, (size_t)src_h[i] * tex_w);
+            } else {
+                /* The decoder and texture use the same pitch. Copy the plane
+                 * in one pass, then extend its right edge for linear filtering.
+                 * The final source row need only contain the visible pixels. */
+                memcpy(dst, src, (size_t)(src_h[i] - 1) * tex_w + src_w[i]);
+                for (int y = 0; y < src_h[i]; ++y) {
+                    uint8_t *row = dst + (size_t)y * tex_w;
+                    memset(row + src_w[i], row[src_w[i] - 1], tex_w - src_w[i]);
+                }
+            }
+            const uint8_t *last_row = dst + (size_t)(src_h[i] - 1) * tex_w;
+            for (int y = src_h[i]; y < upload_h; ++y)
+                memcpy(dst + (size_t)y * tex_w, last_row, tex_w);
+            pixels = dst;
+        }
+
+        if (!resize) {
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, upload_h,
+                            format, GL_UNSIGNED_BYTE, pixels);
+        } else {
+            glTexImage2D(GL_TEXTURE_2D,
                      0,
-                     GL_LUMINANCE,
-                     widths[plane],
-                     heights[plane],
+                     format,
+                     tex_w,
+                     tex_h,
                      0,
-                     GL_LUMINANCE,
+                     format,
                      GL_UNSIGNED_BYTE,
-                     pixels[plane]);
+                       pixels);
+            width[i] = tex_w;
+            height[i] = tex_h;
+        }
     }
+
+    renderer->texcoords[1] = (GLfloat)overlay->h / height[0];
+    renderer->texcoords[3] = renderer->texcoords[1];
+    renderer->texcoords[5] = 0.0f;
+    renderer->texcoords[7] = 0.0f;
 
     return GL_TRUE;
 }
 
 IJK_GLES2_Renderer *IJK_GLES2_Renderer_create_yuv420p()
 {
-    ALOGI("create render yuv420p\n");
     IJK_GLES2_Renderer *renderer = IJK_GLES2_Renderer_create_base(IJK_GLES2_getFragmentShader_yuv420p());
     if (!renderer)
         goto fail;
+    renderer->opaque = calloc(1, sizeof(*renderer->opaque));
+    if (!renderer->opaque)
+        goto fail;
+    renderer->func_destroy = yuv420p_destroy;
+    const char *extensions = (const char *)glGetString(GL_EXTENSIONS);
+    renderer->opaque->supports_npot = extensions && strstr(extensions, "GL_OES_texture_npot");
+    renderer->opaque->right_edge_uniform = glGetUniformLocation(renderer->program, "um2_RightEdge");
 
     renderer->us2_sampler[0] = glGetUniformLocation(renderer->program, "us2_SamplerX"); IJK_GLES2_checkError_TRACE("glGetUniformLocation(us2_SamplerX)");
     renderer->us2_sampler[1] = glGetUniformLocation(renderer->program, "us2_SamplerY"); IJK_GLES2_checkError_TRACE("glGetUniformLocation(us2_SamplerY)");

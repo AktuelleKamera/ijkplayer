@@ -33,6 +33,7 @@
 #include "j4a/class/tv/danmaku/ijk/media/player/misc/IAndroidIO.h"
 #include "ijksdl/ijksdl_log.h"
 #include "../ff_ffplay.h"
+#include "../ijkplayer_internal.h"
 #include "ffmpeg_api_jni.h"
 #include "ijkplayer_android_def.h"
 #include "ijkplayer_android.h"
@@ -1134,6 +1135,56 @@ LABEL_RETURN:
 
 
 // ----------------------------------------------------------------------------
+
+/* Keep this optional, so existing Java clients can still load the library. */
+JNIEXPORT jboolean JNICALL
+Java_tv_danmaku_ijk_media_player_IjkMediaPlayer_nativeSharedDanmaku(JNIEnv *env, jobject thiz,
+                                                                  jobject callback)
+{
+    IjkMediaPlayer *mp = jni_get_media_player(env, thiz);
+    if (!mp) return JNI_FALSE;
+    SDL_Vout *vout = mp->ffplayer->vout;
+    jmethodID draw = NULL;
+    jobject ref = NULL;
+    if (vout && callback) {
+        jclass clazz = (*env)->GetObjectClass(env, callback);
+        if (clazz) {
+            draw = (*env)->GetMethodID(env, clazz, "drawFrame", "(JIII)Z");
+            (*env)->DeleteLocalRef(env, clazz);
+        }
+        if (draw) ref = (*env)->NewGlobalRef(env, callback);
+    }
+    jboolean ok = vout && (!callback || ref);
+    if (ok) {
+        SDL_LockMutex(vout->mutex);
+        if (vout->shared_danmaku) (*env)->DeleteGlobalRef(env, vout->shared_danmaku);
+        vout->shared_danmaku = ref;
+        vout->shared_danmaku_draw = draw;
+        vout->video_rect[0] = vout->video_rect[1] = 0.f;
+        vout->video_rect[2] = vout->video_rect[3] = 1.f;
+        SDL_UnlockMutex(vout->mutex);
+    }
+    ijkmp_dec_ref_p(&mp);
+    return ok;
+}
+
+JNIEXPORT void JNICALL
+Java_tv_danmaku_ijk_media_player_IjkMediaPlayer_nativeSharedVideoRect(JNIEnv *env, jobject thiz,
+                                                                    jfloat x, jfloat y, jfloat w, jfloat h)
+{
+    IjkMediaPlayer *mp = jni_get_media_player(env, thiz);
+    if (!mp) return;
+    SDL_Vout *vout = mp->ffplayer->vout;
+    if (vout) {
+        SDL_LockMutex(vout->mutex);
+        vout->video_rect[0] = x;
+        vout->video_rect[1] = y;
+        vout->video_rect[2] = w;
+        vout->video_rect[3] = h;
+        SDL_UnlockMutex(vout->mutex);
+    }
+    ijkmp_dec_ref_p(&mp);
+}
 
 static JNINativeMethod g_methods[] = {
     {
