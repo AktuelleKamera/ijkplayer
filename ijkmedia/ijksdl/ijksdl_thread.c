@@ -32,6 +32,9 @@
 #include "ijksdl_thread.h"
 #ifdef __ANDROID__
 #include "ijksdl/android/ijksdl_android_jni.h"
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+#include "ijksdl/android/ijksdl_egl_gl_dynamic.h"
+#endif
 #endif
 
 #if !defined(__APPLE__)
@@ -48,6 +51,10 @@ static void *SDL_RunThread(void *data)
     pthread_setname_np(pthread_self(), thread->name);
 #endif
     thread->retval = thread->func(thread->data);
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
+    if (!strcmp(thread->name, "ff_vout") && ijk_egl_gl_dynamic_ready())
+        eglReleaseThread();
+#endif
 #ifdef __ANDROID__
     SDL_JNI_DetachThreadEnv();
 #endif
