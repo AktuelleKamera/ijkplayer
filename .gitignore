@@ -7,8 +7,6 @@ ios/ffmpeg-*
 ios/openssl-*
 extra
 .DS_Store
-ijkmedia/ijkyuv/
-ijkmedia/ijksoundtouch
 ijkprof/android-ndk-profiler/
 
 # built application files
@@ -44,8 +42,12 @@ xcshareddata
 # IJK build leftovers
 android/rem
 android/contrib/libxml2-*
+!android/contrib/libxml2-lite/
 android/ijkplayer/*/src/main/jni-copy-backup/
 android/ijkplayer/*/src/main/libs-*/
+android/ijkplayer/*/src/main/jni/libs-*/
+android/ijkplayer/*/src/main/jni/obj-*/
+*.bak-*
 NUL
 _NUL
 *.orig
