@@ -8,7 +8,7 @@
 Video player based on [ffplay](http://ffmpeg.org)
 
 ### BiliClassic fork
-- used by BiliClassic, targets Android 1.5+ (API 3+)
+- used by BiliClassic, targets Android 1.5+ (API 3+) (With JNI modifications, it is now compatible with Android 1.0)
 - FFmpeg 4.4.8 (vendored in `android/contrib/ffmpeg-4.4.8`)
 - SoundTouch 2.3.3 and libyuv 1986 (vendored under `ijkmedia`)
 - added: IJK/lavf integration, DASH + XML-lite, HLS/concat/MOV fixes, ARMv6 H.264/AAC optimizations, runtime VFP, dynamic OpenSL ES/EGL, Android 2.x compatibility
@@ -49,11 +49,11 @@ dependencies {
 
 ### My Build Environment
 - Common
- - Mac OS X 10.11.5
+ - Windows 7
 - Android
- - [NDK r10e](http://developer.android.com/tools/sdk/ndk/index.html)
- - Android Studio 2.1.3
- - Gradle 2.14.1
+ - [NDK r30](http://developer.android.com/tools/sdk/ndk/index.html)
+ - Android Studio 2.3.2
+ - Gradle 3.3
 - iOS
  - Xcode 7.3 (7D175)
 - [HomeBrew](http://brew.sh)
