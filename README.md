@@ -9,10 +9,13 @@ Video player based on [ffplay](http://ffmpeg.org)
 
 ### BiliClassic fork
 - used by BiliClassic, targets Android 1.5+ (API 3+)
-- FFmpeg 4.0
-- added: ARMv5/ARMv6 noVFP software decoding, DASH, dynamic OpenSLES/EGL loading, Android 2.x compatibility
-- ABI: armeabi (ARMv5/ARMv6+VFP), armeabi-v7a, arm64-v8a, x86, x86_64, mips, mips64, riscv64
+- FFmpeg 4.4.8 (vendored in `android/contrib/ffmpeg-4.4.8`)
+- SoundTouch 2.3.3 and libyuv 1986 (vendored under `ijkmedia`)
+- added: IJK/lavf integration, DASH + XML-lite, HLS/concat/MOV fixes, ARMv6 H.264/AAC optimizations, runtime VFP, dynamic OpenSL ES/EGL, Android 2.x compatibility
+- ABI: armeabi (API 3), armeabi-v7a (API 8), arm64-v8a, x86, x86_64, mips, mips64, riscv64
 - riscv64: Android 15+ (API 35), NDK r27d, generic C FFmpeg (no asm)
+- VP9 codec/parser and VP9 bitstream filters are disabled; MOV/MP4 muxing remains
+- iOS: legacy target, still pinned to FFmpeg 4.0 and not updated by this fork
 
 ### Download
 
@@ -59,7 +62,7 @@ dependencies {
 - BiliClassic fork
  - Windows 7 x64
  - Git for Windows (bash)
- - NDK r10e for legacy ABIs, NDK r27d for riscv64
+  - NDK r30 Clang and r10e API 3 headers/stubs for the default armeabi FFmpeg build; r10e for legacy JNI and other legacy ABIs, r27d for riscv64
 
 ### Latest Changes
 - [NEWS.md](NEWS.md)
@@ -105,14 +108,14 @@ brew install yasm
 # install git, make, yasm
 ```
 
+The Android FFmpeg build uses `config/module-lite.sh`. The module selection
+below applies to the legacy iOS build.
+
 - If you prefer more codec/format
 ```
 cd config
 rm module.sh
 ln -s module-default.sh module.sh
-cd android/contrib
-# cd ios
-sh compile-ffmpeg.sh clean
 ```
 
 - If you prefer less codec/format for smaller binary size (include hevc function)
@@ -120,9 +123,6 @@ sh compile-ffmpeg.sh clean
 cd config
 rm module.sh
 ln -s module-lite-hevc.sh module.sh
-cd android/contrib
-# cd ios
-sh compile-ffmpeg.sh clean
 ```
 
 - If you prefer less codec/format for smaller binary size (by default)
@@ -130,9 +130,6 @@ sh compile-ffmpeg.sh clean
 cd config
 rm module.sh
 ln -s module-lite.sh module.sh
-cd android/contrib
-# cd ios
-sh compile-ffmpeg.sh clean
 ```
 
 - For Ubuntu/Debian users.
@@ -144,20 +141,41 @@ sudo dpkg-reconfigure dash
 - If you'd like to share your config, pull request is welcome.
 
 ### Build Android
+From the repository root (use Bash or MSYS2):
+
+```bash
+export ANDROID_NDK=/path/to/ndk-r10e
+export ANDROID_NDK_R30=/path/to/ndk-r30
+
+# Default: armeabi / API 3, ARMv5TE with runtime ARMv6 and VFP fast paths.
+bash android/contrib/compile-ffmpeg.sh
+bash android/compile-ijk.sh armv5
 ```
-git clone https://github.com/AktuelleKamera/ijkplayer.git ijkplayer-android
-cd ijkplayer-android
-git checkout master
 
-./init-android.sh
+`compile-ffmpeg.sh check` lists the default toolchain and output path for each
+ABI. `--print-output armv5` returns the selected output directory for scripts.
+`clean armv5` clears only the selected build; use `clean all` for the default ABI
+set. Existing GCC builds, R30 builds, and R30 experimental variants keep
+separate output directories under `android/contrib/build`.
 
-cd android/contrib
-./compile-ffmpeg.sh clean
-./compile-ffmpeg.sh all
+```bash
+# GCC comparison (or build the legacy Android 1.5 monolithic JNI package).
+export IJK_FFMPEG_TOOLCHAIN=legacy
+bash android/contrib/compile-ffmpeg.sh armv5
+bash android/compile-ijk.sh armv5
+# The monolithic script selects GCC itself; it has a separate static link flow.
+bash android/compile-api3.sh
+unset IJK_FFMPEG_TOOLCHAIN
+```
 
-cd ..
-./compile-ijk.sh all
+Other ABIs retain their previous defaults. Use `--legacy` or `--clang` for a
+one-off FFmpeg build, or set `IJK_FFMPEG_TOOLCHAIN` for both build scripts.
+R30 armv7a targets API 8 using the r10e sysroot. Legacy riscv64 needs
+`ANDROID_NDK_RISCV`; R30 riscv64 needs `ANDROID_NDK_RISCV_SYSROOT` pointing to
+an API 35+ sysroot. The mixed Clang armeabi SO has been tested on ChaCha;
+Dream hardware validation is still pending.
 
+```text
 # Android Studio:
 #     Open an existing Android Studio project
 #     Select android/ijkplayer/ and import
@@ -196,7 +214,7 @@ cd ..
 
 ```
 
-- riscv64 (Android 15+): NDK r27d, FFmpeg 4.0 with `--arch=riscv64 --disable-asm --disable-inline-asm`, module `android/ijkplayer/ijkplayer-riscv64`.
+- riscv64 (Android 15+): NDK r27d, FFmpeg 4.4.8 with `--arch=c --disable-asm --disable-inline-asm`, module `android/ijkplayer/ijkplayer-riscv64`.
 
 ### Build iOS
 ```
