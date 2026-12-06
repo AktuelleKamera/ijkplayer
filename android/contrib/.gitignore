@@ -1,4 +1,5 @@
 build
-ffmpeg-*
+ffmpeg-*/
+!ffmpeg-4.4.8/
 libsoxr-*
 openssl-*

@@ -20,13 +20,22 @@
 APP_OPTIM := release
 APP_PLATFORM := android-21
 APP_ABI := arm64-v8a
-NDK_TOOLCHAIN_VERSION=4.9
 APP_PIE := false
 
+ifeq ($(IJK_NDK_R30),1)
+APP_STL := c++_static
+APP_CFLAGS := -Oz -Wall -pipe \
+    -ffast-math \
+    -fstrict-aliasing -Werror=strict-aliasing \
+    -Wno-psabi -Wa,--noexecstack \
+    -DANDROID -DNDEBUG
+APP_LDFLAGS += -Wl,-z,max-page-size=16384
+else
+NDK_TOOLCHAIN_VERSION := 4.9
 APP_STL := stlport_static
-
 APP_CFLAGS := -O3 -Wall -pipe \
     -ffast-math \
     -fstrict-aliasing -Werror=strict-aliasing \
     -Wno-psabi -Wa,--noexecstack \
     -DANDROID -DNDEBUG
+endif

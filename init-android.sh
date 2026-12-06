@@ -16,35 +16,20 @@
 # limitations under the License.
 #
 
-# IJK_FFMPEG_UPSTREAM=git://git.videolan.org/ffmpeg.git
-IJK_FFMPEG_UPSTREAM=https://github.com/Bilibili/FFmpeg.git
-IJK_FFMPEG_FORK=https://github.com/Bilibili/FFmpeg.git
-IJK_FFMPEG_COMMIT=ff4.0--ijk0.8.8--20210426--001
-IJK_FFMPEG_LOCAL_REPO=extra/ffmpeg
-
+# FFmpeg 4.4.8, SoundTouch 2.3.3 and libyuv 1986 are vendored in this
+# repository. Do not fetch the old Bilibili FFmpeg 4.0 trees or replace the
+# ijkmedia dependencies with their upstream tags.
 set -e
-TOOLS=tools
 
-git --version
-
-echo "== pull ffmpeg base =="
-sh $TOOLS/pull-repo-base.sh $IJK_FFMPEG_UPSTREAM $IJK_FFMPEG_LOCAL_REPO
-
-function pull_fork()
-{
-    echo "== pull ffmpeg fork $1 =="
-    sh $TOOLS/pull-repo-ref.sh $IJK_FFMPEG_FORK android/contrib/ffmpeg-$1 ${IJK_FFMPEG_LOCAL_REPO}
-    cd android/contrib/ffmpeg-$1
-    git checkout ${IJK_FFMPEG_COMMIT} -B ijkplayer
-    cd -
-}
-
-pull_fork "armv5"
-pull_fork "armv7a"
-pull_fork "arm64"
-pull_fork "x86"
-pull_fork "x86_64"
+for path in \
+    android/contrib/ffmpeg-4.4.8/configure \
+    android/contrib/libxml2-lite/parser.c \
+    ijkmedia/ijkyuv/include/libyuv/version.h \
+    ijkmedia/ijksoundtouch/include/SoundTouch.h; do
+    if [ ! -f "$path" ]; then
+        echo "Missing vendored source: $path" >&2
+        exit 1
+    fi
+done
 
 ./init-config.sh
-./init-android-libyuv.sh
-./init-android-soundtouch.sh

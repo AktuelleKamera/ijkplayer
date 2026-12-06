@@ -8,6 +8,7 @@
     av_asprintf;
     av_base64_encode;
     av_buffer_alloc;
+    av_buffer_ref;
     av_buffer_unref;
     av_codec_get_max_lowres;
     av_codec_get_pkt_timebase;
@@ -34,6 +35,7 @@
     av_fifo_space;
     av_find_best_stream;
     av_find_input_format;
+    av_force_cpu_flags;
     av_format_inject_global_side_data;
     av_frame_alloc;
     av_frame_free;
@@ -46,8 +48,10 @@
     av_get_bits_per_sample;
     av_get_bytes_per_sample;
     av_get_channel_layout_nb_channels;
+    av_get_cpu_flags;
     av_get_default_channel_layout;
     av_get_pix_fmt_name;
+    av_get_picture_type_char;
     av_get_profile_name;
     av_get_sample_fmt_name;
     av_gettime;
@@ -60,13 +64,18 @@
     av_init_packet;
     av_lockmgr_register;
     av_log;
+    av_log2;
     av_log_format_line;
     av_log_get_level;
     av_log_set_callback;
     av_log_set_level;
-    av_log2;
     av_malloc;
     av_mallocz;
+    av_md5_alloc;
+    av_md5_final;
+    av_md5_init;
+    av_md5_sum;
+    av_md5_update;
     av_new_packet;
     av_opt_find;
     av_opt_free;
@@ -127,6 +136,7 @@
     avformat_new_stream;
     avformat_open_input;
     avformat_seek_file;
+    av_seek_frame;
     avformat_version;
     avio_feof;
     avio_find_protocol_name;
@@ -163,6 +173,6 @@
     sws_getContext;
     sws_scale;
     swscale_version;
-  local:
-    *;
+    ijk_tcp_getaddrinfo_nonblock;
+  local: *;
 };

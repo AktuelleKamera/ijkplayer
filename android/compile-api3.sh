@@ -1,23 +1,17 @@
 #!/usr/bin/env bash
-# ARMv5TE/no-VFP libraries for Android 1.5, isolated from newer ABI builds.
+# Legacy GCC monolithic IJK build for the Android 1.5 linker.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 : "${ANDROID_NDK:?Set ANDROID_NDK to NDK r10e}"
 export IJK_ANDROID_PLATFORM=android-3
-export IJK_ARMV5_NO_VFP=1
-export IJK_BUILD_SUFFIX=-api3
-unset IJK_ARMV6_DEFAULT
 
 cd "$ROOT/android/contrib"
-if [ ! -d ffmpeg-armv5-api3 ]; then
-    git clone --shared ffmpeg-armv5 ffmpeg-armv5-api3
-fi
-bash compile-ffmpeg.sh armv5
+bash ./compile-ffmpeg.sh --legacy armv5
 
 # Cupcake's linker does not match a preloaded absolute path to a DT_NEEDED
 # basename. Link the three IJK components into one library for this platform.
-FF_SOURCE="$ROOT/android/contrib/ffmpeg-armv5-api3"
-FF_OUTPUT="$ROOT/android/contrib/build/ffmpeg-armv5-api3/output"
+FF_OUTPUT="$ROOT/android/contrib/build/ffmpeg-armv5/output"
+XML_LIB="$ROOT/android/contrib/build/ffmpeg-armv5/ff448/xml-lite/lib/libxml2.a"
 AR="$ANDROID_NDK/toolchains/arm-linux-androideabi-4.9/prebuilt/windows-x86_64/bin/arm-linux-androideabi-ar"
 case "$(uname -s)" in
     Linux*) AR="$ANDROID_NDK/toolchains/arm-linux-androideabi-4.9/prebuilt/linux-x86_64/bin/arm-linux-androideabi-ar" ;;
@@ -30,8 +24,9 @@ native_path() {
 {
     printf 'CREATE %s\n' "$(native_path "$FF_OUTPUT/libijkffmpeg.a")"
     for module in libavcodec libavformat libavfilter libswscale libswresample libavutil; do
-        printf 'ADDLIB %s\n' "$(native_path "$FF_SOURCE/$module/$module.a")"
+        printf 'ADDLIB %s\n' "$(native_path "$FF_OUTPUT/lib/$module.a")"
     done
+    printf 'ADDLIB %s\n' "$(native_path "$XML_LIB")"
     printf 'SAVE\nEND\n'
 } | "$AR" -M
 
@@ -61,7 +56,7 @@ APP_CFLAGS := -O3 -Wall -pipe -DANDROID -DNDEBUG -I$BUILD/compat-include
 EOF
 cat > "$BUILD/jni/Android.mk" <<EOF
 IJK_ANDROID_MONOLITHIC := 1
-MY_APP_FFMPEG_OUTPUT_PATH := $ROOT/android/contrib/build/ffmpeg-armv5-api3/output
+MY_APP_FFMPEG_OUTPUT_PATH := $ROOT/android/contrib/build/ffmpeg-armv5/output
 MY_APP_FFMPEG_INCLUDE_PATH := \$(MY_APP_FFMPEG_OUTPUT_PATH)/include
 include \$(CLEAR_VARS)
 LOCAL_MODULE := ijkffmpeg_static

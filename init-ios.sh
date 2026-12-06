@@ -16,6 +16,8 @@
 # limitations under the License.
 #
 
+# NOTE: the iOS build is legacy and still pins FFmpeg 4.0. The Android
+# build uses the vendored FFmpeg 4.4.8 tree; see README.md.
 # IJK_FFMPEG_UPSTREAM=git://git.videolan.org/ffmpeg.git
 IJK_FFMPEG_UPSTREAM=https://github.com/Bilibili/FFmpeg.git
 IJK_FFMPEG_FORK=https://github.com/Bilibili/FFmpeg.git

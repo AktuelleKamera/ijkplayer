@@ -1,0 +1,50 @@
+{
+  "toolchain": {
+    "clang": "Android NDK r30.0.16248370",
+    "legacy_sysroot": "Android NDK r10e",
+    "riscv64_api35_sysroot": "Android NDK r27d"
+  },
+  "targets": {
+    "armeabi": {
+      "triple": "arm-linux-androideabi",
+      "api": 3,
+      "cpu": "armv5te",
+      "float_abi": "soft",
+      "sysroot": "r10e/platforms/android-3/arch-arm",
+      "status": "experimental-ffmpeg-built-ijk-pending"
+    },
+    "armeabi-v7a": {
+      "triple": "armv7a-linux-androideabi",
+      "api": 8,
+      "cpu": "armv7-a",
+      "float_abi": "softfp",
+      "sysroot": "r10e/platforms/android-8/arch-arm",
+      "status": "experimental-ffmpeg-built-ijk-pending"
+    },
+    "x86": {
+      "triple": "i686-linux-android",
+      "api": 21,
+      "sysroot": "r30/toolchains/llvm/prebuilt/<host>/sysroot",
+      "status": "ffmpeg-built-ijk-wrapper-pending"
+    },
+    "arm64-v8a": {
+      "triple": "aarch64-linux-android",
+      "api": 21,
+      "sysroot": "r30/toolchains/llvm/prebuilt/<host>/sysroot",
+      "status": "ffmpeg-and-ijk-wrapper-built"
+    },
+    "x86_64": {
+      "triple": "x86_64-linux-android",
+      "api": 21,
+      "sysroot": "r30/toolchains/llvm/prebuilt/<host>/sysroot",
+      "status": "ffmpeg-built-ijk-wrapper-pending"
+    },
+    "riscv64": {
+      "triple": "riscv64-linux-android",
+      "api": 35,
+      "sysroot": "r27d/toolchains/llvm/prebuilt/<host>/sysroot",
+      "compiler": "r30 Clang",
+      "status": "experimental-ffmpeg-built-ijk-pending"
+    }
+  }
+}

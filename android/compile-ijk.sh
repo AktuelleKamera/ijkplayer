@@ -22,12 +22,13 @@ if [ -z "$ANDROID_NDK" -o -z "$ANDROID_NDK" ]; then
     exit 1
 fi
 
-REQUEST_TARGET=$1
+REQUEST_TARGET=${1:-armv5}
 REQUEST_SUB_CMD=$2
 ACT_ABI_32="armv5 armv7a x86 mips"
-ACT_ABI_64="armv5 armv7a arm64 x86 x86_64 mips mips64"
+ACT_ABI_64="armv5 armv7a arm64 x86 x86_64 mips mips64 riscv64"
 ACT_ABI_ALL=$ACT_ABI_64
 UNAME_S=$(uname -s)
+BUILD_NDK=$ANDROID_NDK
 
 FF_MAKEFLAGS=
 NDK_BUILD_EXTRA_ARGS=
@@ -35,8 +36,10 @@ if [ -n "$IJK_ANDROID_PLATFORM" ]; then
     NDK_BUILD_EXTRA_ARGS="APP_PLATFORM=$IJK_ANDROID_PLATFORM"
 fi
 
-SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+export PATH="/usr/bin:/bin:$PATH"
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd) || exit 1
 export PATH="$SCRIPT_DIR/tools:$PATH"
+cd "$SCRIPT_DIR" || exit 1
 "$SCRIPT_DIR/tools/prepare-msys2-ndk.sh"
 if which nproc >/dev/null
 then
@@ -48,31 +51,35 @@ fi
 
 do_sub_cmd () {
     SUB_CMD=$1
-    if [ -e "./android-ndk-prof" ] || [ -L "./android-ndk-prof" ]; then
-        rm -rf android-ndk-prof
+    NDK_BUILD=$BUILD_NDK/ndk-build
+    if [ ! -f "$NDK_BUILD" ]; then
+        NDK_BUILD="bash $BUILD_NDK/build/ndk-build"
     fi
-
-    if [ "$PARAM_SUB_CMD" = 'prof' ]; then
-        echo 'profiler build: YES';
-        ln -s ../../../../../../ijkprof/android-ndk-profiler/jni android-ndk-prof
-    else
-        echo 'profiler build: NO';
-        ln -s ../../../../../../ijkprof/android-ndk-profiler-dummy/jni android-ndk-prof
+    if [ -L ./android-ndk-prof ] || [ ! -e ./android-ndk-prof ]; then
+        if [ -L ./android-ndk-prof ]; then rm ./android-ndk-prof || return; fi
+        if [ "$SUB_CMD" = prof ]; then
+            ln -s ../../../../../../ijkprof/android-ndk-profiler/jni android-ndk-prof || return
+        else
+            ln -s ../../../../../../ijkprof/android-ndk-profiler-dummy/jni android-ndk-prof || return
+        fi
+    elif [ "$SUB_CMD" = prof ]; then
+        echo 'Cannot switch profiler: android-ndk-prof is a local directory.' >&2
+        return 1
     fi
 
     case $SUB_CMD in
         prof)
-            $ANDROID_NDK/ndk-build $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS
+            $NDK_BUILD $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS "MY_APP_FFMPEG_OUTPUT_PATH=$FF_OUTPUT" "MY_APP_FFMPEG_INCLUDE_PATH=$FF_OUTPUT/include"
         ;;
         clean)
-            $ANDROID_NDK/ndk-build clean $NDK_BUILD_EXTRA_ARGS
+            $NDK_BUILD clean $NDK_BUILD_EXTRA_ARGS
         ;;
         rebuild)
-            $ANDROID_NDK/ndk-build clean $NDK_BUILD_EXTRA_ARGS
-            $ANDROID_NDK/ndk-build $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS
+            $NDK_BUILD clean $NDK_BUILD_EXTRA_ARGS || return
+            $NDK_BUILD $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS "MY_APP_FFMPEG_OUTPUT_PATH=$FF_OUTPUT" "MY_APP_FFMPEG_INCLUDE_PATH=$FF_OUTPUT/include"
         ;;
         *)
-            $ANDROID_NDK/ndk-build $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS
+            $NDK_BUILD $FF_MAKEFLAGS $NDK_BUILD_EXTRA_ARGS "MY_APP_FFMPEG_OUTPUT_PATH=$FF_OUTPUT" "MY_APP_FFMPEG_INCLUDE_PATH=$FF_OUTPUT/include"
         ;;
     esac
 }
@@ -80,13 +87,21 @@ do_sub_cmd () {
 do_ndk_build () {
     PARAM_TARGET=$1
     PARAM_SUB_CMD=$2
+    FF_OUTPUT=$(bash "$SCRIPT_DIR/contrib/compile-ffmpeg.sh" --print-output "$PARAM_TARGET") || return
+    if [ "$PARAM_SUB_CMD" != clean ] && [ ! -f "$FF_OUTPUT/libijkffmpeg.so" ]; then
+        echo "Missing $FF_OUTPUT/libijkffmpeg.so; run contrib/compile-ffmpeg.sh $PARAM_TARGET first." >&2
+        return 1
+    fi
+    case "$UNAME_S" in
+        MSYS*|MINGW*|CYGWIN*) FF_OUTPUT=$(cygpath -am "$FF_OUTPUT") || return ;;
+    esac
     case "$PARAM_TARGET" in
         armv5|armv7a)
             cd "ijkplayer/ijkplayer-$PARAM_TARGET/src/main/jni"
-            do_sub_cmd $PARAM_SUB_CMD
+            do_sub_cmd "$PARAM_SUB_CMD" || return
             cd -
         ;;
-        arm64|x86|x86_64|mips|mips64)
+        arm64|x86|x86_64|mips|mips64|riscv64)
             if [ "$PARAM_TARGET" = "mips" ]; then
                 # Reuse the common JNI sources; APP_ABI selects the MIPS ABI.
                 cd "ijkplayer/ijkplayer-armv7a/src/main/jni"
@@ -95,12 +110,17 @@ do_ndk_build () {
                 # 同理复用通用 JNI 源；mips64 需要 android-21 平台
                 cd "ijkplayer/ijkplayer-armv7a/src/main/jni"
                 NDK_BUILD_EXTRA_ARGS="APP_ABI=mips64 APP_PLATFORM=android-21"
+            elif [ "$PARAM_TARGET" = "riscv64" ]; then
+                : "${ANDROID_NDK_RISCV:?Set ANDROID_NDK_RISCV for riscv64}"
+                BUILD_NDK=$ANDROID_NDK_RISCV
+                cd "ijkplayer/ijkplayer-riscv64/src/main/jni"
             else
                 cd "ijkplayer/ijkplayer-$PARAM_TARGET/src/main/jni"
             fi
             if [ "$PARAM_SUB_CMD" = 'prof' ]; then PARAM_SUB_CMD=''; fi
-            do_sub_cmd $PARAM_SUB_CMD
+            do_sub_cmd "$PARAM_SUB_CMD" || return
             NDK_BUILD_EXTRA_ARGS=
+            BUILD_NDK=$ANDROID_NDK
             cd -
         ;;
     esac
@@ -108,22 +128,19 @@ do_ndk_build () {
 
 
 case "$REQUEST_TARGET" in
-    "")
-        do_ndk_build armv7a;
-    ;;
-    armv5|armv7a|arm64|x86|x86_64|mips|mips64)
-        do_ndk_build $REQUEST_TARGET $REQUEST_SUB_CMD;
+    armv5|armv7a|arm64|x86|x86_64|mips|mips64|riscv64)
+        do_ndk_build "$REQUEST_TARGET" "$REQUEST_SUB_CMD";
     ;;
     all32)
         for ABI in $ACT_ABI_32
         do
-            do_ndk_build "$ABI" $REQUEST_SUB_CMD;
+            do_ndk_build "$ABI" "$REQUEST_SUB_CMD" || exit $?;
         done
     ;;
     all|all64)
         for ABI in $ACT_ABI_64
         do
-            do_ndk_build "$ABI" $REQUEST_SUB_CMD;
+            do_ndk_build "$ABI" "$REQUEST_SUB_CMD" || exit $?;
         done
     ;;
     clean)
@@ -134,7 +151,8 @@ case "$REQUEST_TARGET" in
     ;;
     *)
         echo "Usage:"
-        echo "  compile-ijk.sh armv5|armv7a|arm64|x86|x86_64|mips|mips64"
+        echo "  compile-ijk.sh armv5 (default)|armv7a|arm64|x86|x86_64|mips|mips64|riscv64"
+        echo "  Set IJK_FFMPEG_TOOLCHAIN=legacy or clang if FFmpeg was built with that override."
         echo "  compile-ijk.sh all|all32"
         echo "  compile-ijk.sh all64"
         echo "  compile-ijk.sh clean"

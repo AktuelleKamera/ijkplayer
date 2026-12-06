@@ -23,10 +23,11 @@ APP_ABI := riscv64
 
 APP_STL := c++_static
 
-APP_CFLAGS := -O3 -Wall -pipe \
+APP_CFLAGS := -Oz -Wall -pipe \
     -ffast-math \
     -fstrict-aliasing \
     -Wno-psabi \
     -Wno-int-conversion \
     -Wno-implicit-function-declaration \
     -DANDROID -DNDEBUG
+APP_LDFLAGS += -Wl,-z,max-page-size=16384

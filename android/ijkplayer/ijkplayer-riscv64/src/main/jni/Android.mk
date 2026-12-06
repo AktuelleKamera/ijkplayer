@@ -48,7 +48,15 @@ MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-m
 MY_APP_FFMPEG_INCLUDE_PATH := $(MY_APP_FFMPEG_OUTPUT_PATH)/include
 endif
 ifeq ($(TARGET_ARCH_ABI),riscv64)
+ifeq ($(IJK_NDK_R30),1)
+ifeq ($(IJK_NDK_R30_TRIM_FILTER_BSF),1)
+MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-riscv64-trimfb/output
+else
+MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-riscv64/output
+endif
+else
 MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-riscv64/output
+endif
 MY_APP_FFMPEG_INCLUDE_PATH := $(MY_APP_FFMPEG_OUTPUT_PATH)/include
 endif
 
