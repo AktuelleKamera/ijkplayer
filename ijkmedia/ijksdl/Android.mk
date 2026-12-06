@@ -21,6 +21,9 @@ LOCAL_PATH := $(call my-dir)
 
 include $(CLEAR_VARS)
 LOCAL_CONLYFLAGS += -std=c99
+ifeq ($(IJK_BENCHMARK_PLAYBACK),1)
+LOCAL_CFLAGS += -DIJK_BENCHMARK_PLAYBACK=1
+endif
 
 # Android 2.1/2.2 do not expose ANativeWindow, OpenSL ES, or libandroid.
 # Use the private Surface backend there; newer API levels keep the normal path.
@@ -74,6 +77,7 @@ LOCAL_SRC_FILES += ffmpeg/ijksdl_vout_overlay_ffmpeg.c
 LOCAL_SRC_FILES += ffmpeg/abi_all/image_convert.c
 
 LOCAL_SRC_FILES += android/android_audiotrack.c
+LOCAL_SRC_FILES += android/ijksdl_system_property_compat.c
 LOCAL_SRC_FILES += android/ijksdl_android_jni.c
 LOCAL_SRC_FILES += android/ijksdl_aout_android_audiotrack.c
 LOCAL_SRC_FILES += android/ijksdl_codec_android_mediacodec_dummy.c

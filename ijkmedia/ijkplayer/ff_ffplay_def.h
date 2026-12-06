@@ -181,10 +181,10 @@ typedef struct PacketQueue {
 
 // #define VIDEO_PICTURE_QUEUE_SIZE 3
 #define VIDEO_PICTURE_QUEUE_SIZE_MIN        (3)
-#define VIDEO_PICTURE_QUEUE_SIZE_MAX        (16)
+#define VIDEO_PICTURE_QUEUE_SIZE_MAX        (64)
 #define VIDEO_PICTURE_QUEUE_SIZE_DEFAULT    (VIDEO_PICTURE_QUEUE_SIZE_MIN)
 #define SUBPICTURE_QUEUE_SIZE 16
-#define SAMPLE_QUEUE_SIZE 9
+#define SAMPLE_QUEUE_SIZE 32
 #define FRAME_QUEUE_SIZE FFMAX(SAMPLE_QUEUE_SIZE, FFMAX(VIDEO_PICTURE_QUEUE_SIZE_MAX, SUBPICTURE_QUEUE_SIZE))
 
 #define VIDEO_MAX_FPS_DEFAULT 30
@@ -240,6 +240,10 @@ typedef struct FrameQueue {
     SDL_mutex *mutex;
     SDL_cond *cond;
     PacketQueue *pktq;
+#if IJK_BENCHMARK_PLAYBACK
+    int64_t bench_epoch;
+    IJK_BenchTotal bench_full[IJK_BENCH_PHASES];
+#endif
 } FrameQueue;
 
 enum {
@@ -273,11 +277,36 @@ typedef struct Decoder {
 } Decoder;
 
 typedef struct VideoState {
+#if IJK_BENCHMARK_PLAYBACK
+    int bench_frames;
+    int64_t bench_first_us, bench_last_us;
+    double bench_first_pts, bench_last_pts;
+    double bench_av, bench_max_av;
+    double bench_startup_max_av;
+    int bench_av_count, bench_steady_av_count;
+    int64_t bench_epoch, bench_process_start;
+    IJK_BenchStamp bench_window_end[IJK_BENCH_PHASES];
+    unsigned bench_window_frames[IJK_BENCH_PHASES];
+    IJK_BenchTotal bench_aac[IJK_BENCH_PHASES], bench_h264[IJK_BENCH_PHASES];
+    int bench_video_frames_decoded;
+    int64_t bench_decode_batch_cpu_us;
+    int64_t bench_decode_batch_wall_us;
+    IJK_BenchStamp bench_decode_batch_start;
+    int64_t bench_decode_queue_ns;
+    IJK_BenchTotal bench_display[IJK_BENCH_PHASES], bench_upload[IJK_BENCH_PHASES];
+    IJK_BenchTotal bench_swap[IJK_BENCH_PHASES], bench_picture_empty[IJK_BENCH_PHASES];
+    IJK_BenchTotal bench_pace[IJK_BENCH_PHASES];
+#endif
     SDL_Thread *read_tid;
     SDL_Thread _read_tid;
     AVInputFormat *iformat;
     int abort_request;
     int force_refresh;
+    int64_t video_preroll_deadline;
+    int video_preroll_done;
+    int initial_start_seek_pending;
+    int audio_preroll_pending; /* protected by play_mutex */
+    int audio_video_stall;     /* protected by play_mutex */
     int paused;
     int last_paused;
     int queue_attachments_req;
@@ -297,6 +326,7 @@ typedef struct VideoState {
     Clock extclk;
 
     FrameQueue pictq;
+    AVRational displayed_sar;
     FrameQueue subpq;
     FrameQueue sampq;
 
@@ -662,6 +692,10 @@ typedef struct FFPlayer {
 
     int packet_buffering;
     int pictq_size;
+    int video_preroll_frames;
+#if IJK_BENCHMARK_PLAYBACK
+    int bench_texture_ring;
+#endif
     int max_fps;
     int startup_volume;
 
@@ -808,6 +842,7 @@ inline static void ffp_reset_internal(FFPlayer *ffp)
 
     ffp->packet_buffering               = 1;
     ffp->pictq_size                     = VIDEO_PICTURE_QUEUE_SIZE_DEFAULT; // option
+    ffp->video_preroll_frames          = 0;
     ffp->max_fps                        = 31; // option
 
     ffp->videotoolbox                   = 0; // option

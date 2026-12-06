@@ -94,6 +94,8 @@ static const AVOption ffp_context_options[] = {
     { "rdftspeed",                      "rdft speed, in msecs",
         OPTION_OFFSET(rdftspeed),       OPTION_INT(0, 0, INT_MAX) },
     // FFP_MERGE: showmode, default, i, codec, acodec, scodec, vcodec
+    { "audio-codec", "Prefer a named audio decoder for matching streams",
+        OPTION_OFFSET(audio_codec_name), OPTION_STR(NULL) },
     // TODO: autorotate
 
     { "find_stream_info",               "read and decode the streams to fill missing information with heuristics" ,
@@ -107,6 +109,8 @@ static const AVOption ffp_context_options[] = {
         OPTION_OFFSET(overlay_format),  OPTION_INT(SDL_FCC_RV32, INT_MIN, INT_MAX),
         .unit = "overlay-format" },
     { "fcc-_es2",                       "", 0, OPTION_CONST(SDL_FCC__GLES2), .unit = "overlay-format" },
+    { "fcc-gles2-rgba8888",             "", 0, OPTION_CONST(SDL_FCC__GLES2_RGBA8888), .unit = "overlay-format" },
+    { "fcc-gles2-rgb565",               "", 0, OPTION_CONST(SDL_FCC__GLES2_RGB565), .unit = "overlay-format" },
     { "fcc-i420",                       "", 0, OPTION_CONST(SDL_FCC_I420), .unit = "overlay-format" },
     { "fcc-yv12",                       "", 0, OPTION_CONST(SDL_FCC_YV12), .unit = "overlay-format" },
     { "fcc-rv16",                       "", 0, OPTION_CONST(SDL_FCC_RV16), .unit = "overlay-format" },
@@ -118,8 +122,14 @@ static const AVOption ffp_context_options[] = {
 
     { "video-pictq-size",                   "max picture queue frame count",
         OPTION_OFFSET(pictq_size),          OPTION_INT(VIDEO_PICTURE_QUEUE_SIZE_DEFAULT,
-                                                       VIDEO_PICTURE_QUEUE_SIZE_MIN,
-                                                       VIDEO_PICTURE_QUEUE_SIZE_MAX) },
+                                                        VIDEO_PICTURE_QUEUE_SIZE_MIN,
+                                                        VIDEO_PICTURE_QUEUE_SIZE_MAX) },
+    { "video-preroll-frames",                "decoded pictures requested before initial playback",
+        OPTION_OFFSET(video_preroll_frames), OPTION_INT(0, 0, VIDEO_PICTURE_QUEUE_SIZE_MAX) },
+#if IJK_BENCHMARK_PLAYBACK
+    { "bench-texture-ring",                "alternate two sets of YUV textures",
+        OPTION_OFFSET(bench_texture_ring), OPTION_INT(0, 0, 1) },
+#endif
 
     { "max-buffer-size",                    "max buffer size should be pre-read",
         OPTION_OFFSET(dcc.max_buffer_size), OPTION_INT(MAX_QUEUE_SIZE, 0, MAX_QUEUE_SIZE) },

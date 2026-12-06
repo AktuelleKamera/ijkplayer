@@ -33,6 +33,7 @@
 #include <SLES/OpenSLES_Android.h>
 #include "../ijksdl_inc_internal.h"
 #include "../ijksdl_thread.h"
+#include "../ijksdl_timer.h"
 #include "../ijksdl_aout_internal.h"
 #include "ijksdl_android_jni.h"
 #include "android_audiotrack.h"
@@ -157,44 +158,65 @@ static int aout_thread_n(SDL_Aout *aout)
     uint8_t                       *next_buffer      = NULL;
     int                            next_buffer_index = 0;
     size_t                         bytes_per_buffer = opaque->bytes_per_buffer;
+    SLuint32                       play_state = SL_PLAYSTATE_STOPPED;
+#if IJK_BENCHMARK_PLAYBACK
+    unsigned output_starved = 0;
+    int had_full_queue = 0;
+#endif
 
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_HIGH);
 
-    if (!opaque->abort_request && !opaque->pause_on)
-        (*slPlayItf)->SetPlayState(slPlayItf, SL_PLAYSTATE_PLAYING);
-
     while (!opaque->abort_request) {
         SLAndroidSimpleBufferQueueState slState = {0};
-
-        SLresult slRet = (*slBufferQueueItf)->GetState(slBufferQueueItf, &slState);
-        if (slRet != SL_RESULT_SUCCESS) {
-            ALOGE("%s: slBufferQueueItf->GetState() failed\n", __func__);
-            SDL_UnlockMutex(opaque->wakeup_mutex);
-        }
+        SLresult slRet;
 
         SDL_LockMutex(opaque->wakeup_mutex);
-        if (!opaque->abort_request && (opaque->pause_on || slState.count >= OPENSLES_BUFFERS)) {
-            while (!opaque->abort_request && (opaque->pause_on || slState.count >= OPENSLES_BUFFERS)) {
-                if (!opaque->pause_on) {
-                    (*slPlayItf)->SetPlayState(slPlayItf, SL_PLAYSTATE_PLAYING);
-                }
-                SDL_CondWaitTimeout(opaque->wakeup_cond, opaque->wakeup_mutex, 1000);
-                SLresult slRet = (*slBufferQueueItf)->GetState(slBufferQueueItf, &slState);
-                if (slRet != SL_RESULT_SUCCESS) {
-                    ALOGE("%s: slBufferQueueItf->GetState() failed\n", __func__);
-                    SDL_UnlockMutex(opaque->wakeup_mutex);
-                }
+        if (opaque->abort_request) {
+            SDL_UnlockMutex(opaque->wakeup_mutex);
+            break;
+        }
 
-                if (opaque->pause_on)
-                    (*slPlayItf)->SetPlayState(slPlayItf, SL_PLAYSTATE_PAUSED);
+        SLuint32 desired_state = opaque->pause_on ? SL_PLAYSTATE_PAUSED : SL_PLAYSTATE_PLAYING;
+        if (play_state != desired_state) {
+#if IJK_BENCHMARK_PLAYBACK
+            had_full_queue = 0;
+#endif
+            // The queue callback also takes wakeup_mutex.
+            SDL_UnlockMutex(opaque->wakeup_mutex);
+            slRet = (*slPlayItf)->SetPlayState(slPlayItf, desired_state);
+            if (slRet != SL_RESULT_SUCCESS) {
+                ALOGE("%s: SetPlayState failed: %d\n", __func__, (int)slRet);
+                SDL_Delay(10);
+            } else {
+                play_state = desired_state;
             }
-            if (!opaque->abort_request && !opaque->pause_on) {
-                (*slPlayItf)->SetPlayState(slPlayItf, SL_PLAYSTATE_PLAYING);
-            }
+            continue;
         }
         if (opaque->need_flush) {
+#if IJK_BENCHMARK_PLAYBACK
+            had_full_queue = 0;
+#endif
             opaque->need_flush = 0;
             (*slBufferQueueItf)->Clear(slBufferQueueItf);
+        }
+        slRet = (*slBufferQueueItf)->GetState(slBufferQueueItf, &slState);
+#if IJK_BENCHMARK_PLAYBACK
+        if (slRet == SL_RESULT_SUCCESS && !opaque->pause_on) {
+            if (slState.count == OPENSLES_BUFFERS)
+                had_full_queue = 1;
+            if (!slState.count && had_full_queue) {
+                had_full_queue = 0;
+                ALOGI("BiliAudio outputEmpty=%u periodMs=%d", ++output_starved, opaque->milli_per_buffer);
+            }
+        }
+#endif
+        if (slRet != SL_RESULT_SUCCESS) {
+            ALOGE("%s: slBufferQueueItf->GetState() failed\n", __func__);
+        }
+        if (opaque->pause_on || slState.count >= OPENSLES_BUFFERS || slRet != SL_RESULT_SUCCESS) {
+            SDL_CondWaitTimeout(opaque->wakeup_cond, opaque->wakeup_mutex, 1000);
+            SDL_UnlockMutex(opaque->wakeup_mutex);
+            continue;
         }
 #if 0
         if (opaque->need_set_volume) {
@@ -242,6 +264,9 @@ static int aout_thread_n(SDL_Aout *aout)
         // TODO: 1 if callback return -1 or 0
     }
 
+#if IJK_BENCHMARK_PLAYBACK
+    ALOGI("BiliAudio outputEmptyTotal=%u periodMs=%d", output_starved, opaque->milli_per_buffer);
+#endif
     return 0;
 }
 

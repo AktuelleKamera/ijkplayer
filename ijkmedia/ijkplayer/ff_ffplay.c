@@ -36,6 +36,7 @@
 #include <stdint.h>
 #include <fcntl.h>
 #include <sys/types.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 #include "libavutil/avstring.h"
@@ -47,6 +48,7 @@
 #include "libavutil/parseutils.h"
 #include "libavutil/samplefmt.h"
 #include "libavutil/avassert.h"
+#include "libavutil/cpu.h"
 #include "libavutil/time.h"
 #include "libavformat/avformat.h"
 #if CONFIG_AVDEVICE
@@ -566,6 +568,11 @@ fail0:
 
 static int decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSubtitle *sub) {
     int ret = AVERROR(EAGAIN);
+#if IJK_BENCHMARK_PLAYBACK
+    VideoState *is = ffp->is;
+    IJK_BenchTotal *decode = d == &is->auddec ? is->bench_aac :
+                             d == &is->viddec ? is->bench_h264 : NULL;
+#endif
 
     for (;;) {
         AVPacket pkt;
@@ -575,9 +582,19 @@ static int decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSub
                 if (d->queue->abort_request)
                     return -1;
 
-                switch (d->avctx->codec_type) {
+                enum AVMediaType type = d->avctx->codec_type;
+                if (type == AVMEDIA_TYPE_VIDEO || type == AVMEDIA_TYPE_AUDIO) {
+#if IJK_BENCHMARK_PLAYBACK
+                    IJK_BenchStamp start = ijk_bench_stamp();
+#endif
+                    ret = avcodec_receive_frame(d->avctx, frame);
+#if IJK_BENCHMARK_PLAYBACK
+                    if (decode)
+                        ijk_bench_record(decode, is->bench_epoch, start, ijk_bench_stamp());
+#endif
+                }
+                switch (type) {
                     case AVMEDIA_TYPE_VIDEO:
-                        ret = avcodec_receive_frame(d->avctx, frame);
                         if (ret >= 0) {
                             ffp->stat.vdps = SDL_SpeedSamplerAdd(&ffp->vdps_sampler, FFP_SHOW_VDPS_AVCODEC, "vdps[avcodec]");
                             if (ffp->decoder_reorder_pts == -1) {
@@ -588,7 +605,6 @@ static int decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSub
                         }
                         break;
                     case AVMEDIA_TYPE_AUDIO:
-                        ret = avcodec_receive_frame(d->avctx, frame);
                         if (ret >= 0) {
                             AVRational tb = (AVRational){1, frame->sample_rate};
                             if (frame->pts != AV_NOPTS_VALUE)
@@ -645,7 +661,15 @@ static int decoder_decode_frame(FFPlayer *ffp, Decoder *d, AVFrame *frame, AVSub
                     ret = got_frame ? 0 : (pkt.data ? AVERROR(EAGAIN) : AVERROR_EOF);
                 }
             } else {
-                if (avcodec_send_packet(d->avctx, &pkt) == AVERROR(EAGAIN)) {
+#if IJK_BENCHMARK_PLAYBACK
+                IJK_BenchStamp start = ijk_bench_stamp();
+#endif
+                int sent = avcodec_send_packet(d->avctx, &pkt);
+#if IJK_BENCHMARK_PLAYBACK
+                if (decode)
+                    ijk_bench_record(decode, is->bench_epoch, start, ijk_bench_stamp());
+#endif
+                if (sent == AVERROR(EAGAIN)) {
                     av_log(d->avctx, AV_LOG_ERROR, "Receive_frame and send_packet both returned EAGAIN, which is an API violation.\n");
                     d->packet_pending = 1;
                     av_packet_move_ref(&d->pkt, &pkt);
@@ -728,10 +752,20 @@ static Frame *frame_queue_peek_writable(FrameQueue *f)
 {
     /* wait until we have space to put a new frame */
     SDL_LockMutex(f->mutex);
+#if IJK_BENCHMARK_PLAYBACK
+    int timed = f->bench_epoch > 0 && f->size >= f->max_size && !f->pktq->abort_request;
+    IJK_BenchStamp start;
+    if (timed)
+        start = ijk_bench_stamp();
+#endif
     while (f->size >= f->max_size &&
            !f->pktq->abort_request) {
         SDL_CondWait(f->cond, f->mutex);
     }
+#if IJK_BENCHMARK_PLAYBACK
+    if (timed)
+        ijk_bench_record(f->bench_full, f->bench_epoch, start, ijk_bench_stamp());
+#endif
     SDL_UnlockMutex(f->mutex);
 
     if (f->pktq->abort_request)
@@ -870,6 +904,68 @@ static size_t parse_ass_subtitle(const char *ass, char *output)
     return 0;
 }
 
+#if IJK_BENCHMARK_PLAYBACK
+static double get_clock(Clock *c);
+
+static void report_bench_video(const VideoState *is, int final)
+{
+    ALOGI("BiliBench final=%d frames=%d elapsedUs=%lld ptsSpan=%.6f av=%.6f peakSteadyAv=%.6f avSamples=%d steadyAvSamples=%d",
+          final, is->bench_frames, (long long)(is->bench_last_us - is->bench_first_us),
+          is->bench_last_pts - is->bench_first_pts, is->bench_av, is->bench_max_av,
+          is->bench_av_count, is->bench_steady_av_count);
+    if (final)
+        ALOGI("BiliStart first2sPeakAv=%.6f", is->bench_startup_max_av);
+}
+
+/* Each total has one writer; stream_close reports only after all writers join. */
+static void report_bench_budget(const VideoState *is)
+{
+    const char *phases[] = { "startup", "steady", "late" };
+    const struct {
+        const char *name;
+        const IJK_BenchTotal *phase;
+    } stages[] = {
+        { "audio_decode", is->bench_aac }, { "video_decode", is->bench_h264 },
+        { "display", is->bench_display }, { "upload", is->bench_upload },
+        { "swap", is->bench_swap }, { "picture_empty", is->bench_picture_empty },
+        { "picture_full", is->pictq.bench_full }, { "audio_full", is->sampq.bench_full },
+        { "pace", is->bench_pace },
+    };
+    IJK_BenchStamp previous = { is->bench_epoch, is->bench_process_start };
+    for (int i = 0; i < IJK_BENCH_PHASES; ++i) {
+        IJK_BenchStamp end = is->bench_window_end[i];
+        if (!is->bench_window_frames[i])
+            continue;
+        int64_t cpu = previous.cpu_us >= 0 && end.cpu_us >= previous.cpu_us ?
+                      end.cpu_us - previous.cpu_us : -1;
+        ALOGI("BiliBudget phase=%s windowUs=%" PRId64 " processUs=%" PRId64 " frames=%u",
+              phases[i], end.wall_us - previous.wall_us, cpu, is->bench_window_frames[i]);
+        previous = end;
+        for (unsigned j = 0; j < sizeof(stages) / sizeof(stages[0]); ++j) {
+            const IJK_BenchTotal *t = &stages[j].phase[i];
+            ALOGI("BiliBudget phase=%s stage=%s calls=%u wallUs=%" PRId64 " cpuUs=%" PRId64 " cpuCalls=%u",
+                  phases[i], stages[j].name, t->calls, t->wall_us, t->cpu_us, t->cpu_calls);
+        }
+    }
+}
+#endif
+
+static void release_startup_audio(FFPlayer *ffp)
+{
+    VideoState *is = ffp->is;
+    SDL_LockMutex(is->play_mutex);
+    if (is->audio_preroll_pending) {
+        ALOGI("StartupAudio release firstVideo=%d prerollDone=%d seekReq=%d videoFinished=%d pictq=%d",
+              ffp->first_video_frame_rendered, is->video_preroll_done, is->seek_req,
+              is->viddec.finished == is->videoq.serial,
+              frame_queue_nb_remaining(&is->pictq));
+        is->audio_preroll_pending = 0;
+        if (is->audio_stream >= 0)
+            SDL_AoutPauseAudio(ffp->aout, is->paused);
+    }
+    SDL_UnlockMutex(is->play_mutex);
+}
+
 static void video_image_display2(FFPlayer *ffp)
 {
     VideoState *is = ffp->is;
@@ -909,10 +1005,75 @@ static void video_image_display2(FFPlayer *ffp)
                 SDL_Delay(20);
             }
         }
-        SDL_VoutDisplayYUVOverlay(ffp->vout, vp->bmp);
+        if (vp->sar.num > 0 && vp->sar.den > 0 &&
+            (is->displayed_sar.num != vp->sar.num || is->displayed_sar.den != vp->sar.den)) {
+            is->displayed_sar = vp->sar;
+            ffp_notify_msg3(ffp, FFP_MSG_SAR_CHANGED, vp->sar.num, vp->sar.den);
+        }
+#ifdef __ANDROID__
+        if (!isnan(vp->pts)) {
+            int64_t start = is->ic->start_time;
+            int64_t ms = (int64_t)(vp->pts * 1000.0);
+            if (!ffp->no_time_adjust && start > 0 && start != AV_NOPTS_VALUE) ms -= start / 1000;
+            vp->bmp->presentation_ms = FFMAX(0, ms);
+        }
+#endif
+#if IJK_BENCHMARK_PLAYBACK
+        /* This diagnostic is for the legacy GLES2 path, which returns EGL_TRUE
+         * after a successful swap. Ignore redisplays of the same picture. */
+        memset(&vp->bmp->bench_render, 0, sizeof(vp->bmp->bench_render));
+        vp->bmp->bench_render.texture_ring = ffp->bench_texture_ring;
+        IJK_BenchStamp start = ijk_bench_stamp();
+        int displayed = SDL_VoutDisplayYUVOverlay(ffp->vout, vp->bmp);
+        IJK_BenchStamp end = ijk_bench_stamp();
+        const IJK_BenchRender *render = &vp->bmp->bench_render;
+        if (is->bench_frames < 8 || (is->bench_frames < 150 && is->bench_frames % 30 == 29)) {
+            ALOGI("BiliStart draw=%d result=%d t=%.3f pts=%.3f drawMs=%.1f cpuMs=%.1f uploadMs=%.1f swapMs=%.1f pictq=%d videoq=%d",
+                  is->bench_frames + 1, displayed, (end.wall_us - is->bench_epoch) / 1e6, vp->pts,
+                  (end.wall_us - start.wall_us) / 1e3, (end.cpu_us - start.cpu_us) / 1e3,
+                  (render->upload_end.wall_us - render->upload_start.wall_us) / 1e3,
+                  (render->swap_end.wall_us - render->swap_start.wall_us) / 1e3,
+                  frame_queue_nb_remaining(&is->pictq), is->videoq.nb_packets);
+        }
+        ijk_bench_record(is->bench_display, is->bench_epoch, start, end);
+        ijk_bench_record(is->bench_upload, is->bench_epoch, render->upload_start, render->upload_end);
+        ijk_bench_record(is->bench_swap, is->bench_epoch, render->swap_start, render->swap_end);
+        if (displayed == 1 &&
+            !isnan(vp->pts) && (!is->bench_frames || vp->pts > is->bench_last_pts)) {
+            int phase = ijk_bench_phase(is->bench_epoch, end.wall_us);
+            is->bench_window_end[phase].wall_us = end.wall_us;
+            is->bench_window_end[phase].cpu_us = ijk_bench_clock_us(CLOCK_PROCESS_CPUTIME_ID);
+            ++is->bench_window_frames[phase];
+            double av = vp->pts - get_clock(&is->audclk);
+            is->bench_last_us = av_gettime_relative();
+            if (!is->bench_frames) {
+                is->bench_first_us = is->bench_last_us;
+                is->bench_first_pts = vp->pts;
+            }
+            is->bench_last_pts = vp->pts;
+            if (!isnan(av)) {
+                is->bench_av = av;
+                ++is->bench_av_count;
+                if (vp->pts - is->bench_first_pts >= 2.0) {
+                    is->bench_max_av = FFMAX(is->bench_max_av, fabs(av));
+                    ++is->bench_steady_av_count;
+                } else
+                    is->bench_startup_max_av = FFMAX(is->bench_startup_max_av, fabs(av));
+            }
+            if (++is->bench_frames % 30 == 0)
+                report_bench_video(is, 0);
+        }
+#else
+        int displayed = SDL_VoutDisplayYUVOverlay(ffp->vout, vp->bmp);
+#endif
+        if (ffp->video_preroll_frames && !ffp->first_video_frame_rendered &&
+            SDL_FCC_IsGLES2(ffp->overlay_format) && displayed != 1)
+            return;
         ffp->stat.vfps = SDL_SpeedSamplerAdd(&ffp->vfps_sampler, FFP_SHOW_VFPS_FFPLAY, "vfps[ffplay]");
         if (!ffp->first_video_frame_rendered) {
             ffp->first_video_frame_rendered = 1;
+            if (ffp->video_preroll_frames && is->video_preroll_done)
+                release_startup_audio(ffp);
             ffp_notify_msg1(ffp, FFP_MSG_VIDEO_RENDERING_START);
         }
 
@@ -1016,6 +1177,12 @@ static void stream_close(FFPlayer *ffp)
 
     av_log(NULL, AV_LOG_DEBUG, "wait for video_refresh_tid\n");
     SDL_WaitThread(is->video_refresh_tid, NULL);
+#if IJK_BENCHMARK_PLAYBACK
+    if (is->bench_frames) {
+        report_bench_budget(is);
+        report_bench_video(is, 1);
+    }
+#endif
 
     packet_queue_destroy(&is->videoq);
     packet_queue_destroy(&is->audioq);
@@ -1200,8 +1367,9 @@ static void stream_toggle_pause_l(FFPlayer *ffp, int pause_on)
     if (is->step && (is->pause_req || is->buffering_on)) {
         is->paused = is->vidclk.paused = is->extclk.paused = pause_on;
     } else {
-        is->paused = is->audclk.paused = is->vidclk.paused = is->extclk.paused = pause_on;
-        SDL_AoutPauseAudio(ffp->aout, pause_on);
+        is->paused = is->vidclk.paused = is->extclk.paused = pause_on;
+        is->audclk.paused = pause_on || is->audio_video_stall;
+        SDL_AoutPauseAudio(ffp->aout, pause_on || is->audio_preroll_pending || is->audio_video_stall);
     }
 }
 
@@ -1302,6 +1470,38 @@ static void update_video_pts(VideoState *is, double pts, int64_t pos, int serial
     sync_clock_to_slave(&is->extclk, &is->vidclk);
 }
 
+static void update_legacy_audio_video_stall(FFPlayer *ffp)
+{
+    VideoState *is = ffp->is;
+    if (!ffp->video_preroll_frames || ffp->framedrop || !is->audio_st || !is->video_st ||
+        !ffp->first_video_frame_rendered || get_master_sync_type(is) != AV_SYNC_AUDIO_MASTER)
+        return;
+
+    SDL_LockMutex(is->play_mutex);
+    const int pending = frame_queue_nb_remaining(&is->pictq);
+    const int finished = is->viddec.finished == is->videoq.serial;
+    const double audio = get_clock(&is->audclk);
+    const double shown = is->vidclk.pts; /* last submitted PTS, not a free-running clock */
+    const double lead = audio - shown;
+    int hold = is->audio_video_stall;
+    if (finished || is->seek_req || isnan(lead)) {
+        hold = 0;
+    } else if (!is->paused && !is->step) {
+        if (!hold && pending == 0 && lead > .16)
+            hold = 1;
+        else if (hold && lead <= .08 && pending >= FFMIN(3, is->pictq.max_size - 1))
+            hold = 0;
+    }
+    if (hold != is->audio_video_stall) {
+        is->audio_video_stall = hold;
+        set_clock(&is->audclk, audio, is->audclk.serial);
+        is->audclk.paused = hold || is->paused;
+        SDL_AoutPauseAudio(ffp->aout, is->audclk.paused || is->audio_preroll_pending);
+        ALOGI("PlaybackStart videoStall=%d audioLeadMs=%.0f pictq=%d", hold, lead * 1000, pending);
+    }
+    SDL_UnlockMutex(is->play_mutex);
+}
+
 /* called to display each frame */
 static void video_refresh(FFPlayer *opaque, double *remaining_time)
 {
@@ -1324,6 +1524,7 @@ static void video_refresh(FFPlayer *opaque, double *remaining_time)
     }
 
     if (is->video_st) {
+        update_legacy_audio_video_stall(ffp);
 retry:
         if (frame_queue_nb_remaining(&is->pictq) == 0) {
             // nothing to do, no picture to display in the queue
@@ -1340,12 +1541,55 @@ retry:
                 goto retry;
             }
 
-            if (lastvp->serial != vp->serial)
+            if (lastvp->serial != vp->serial) {
                 is->frame_timer = av_gettime_relative() / 1000000.0;
                 is->post_seek_drop_before_us = is->seek_pos;
+            }
 
             if (is->paused)
                 goto display;
+
+            if (ffp->video_preroll_frames && !is->video_preroll_done) {
+                const int64_t now = av_gettime_relative();
+                const int queued = frame_queue_nb_remaining(&is->pictq);
+                const int pcm_queued = frame_queue_nb_remaining(&is->sampq);
+                if (is->initial_start_seek_pending)
+                    goto display;
+                if (is->seek_req && !is->step)
+                    goto display;
+                if (!is->video_preroll_deadline) {
+                    is->video_preroll_deadline = now + 8000000;
+                    if (!is->step && !is->seek_req && ffp->seek_at_start <= 0 && !is->post_seek_drop_before_us &&
+                        !ffp->first_video_frame_rendered && !ffp->display_disable &&
+                        SDL_FCC_IsGLES2(ffp->overlay_format) && vp->bmp &&
+                        SDL_VoutDisplayYUVOverlay(ffp->vout, vp->bmp) == 1) {
+#if IJK_BENCHMARK_PLAYBACK
+                        ALOGI("BiliStart preview t=%.3f pts=%.3f",
+                              (ijk_bench_clock_us(CLOCK_MONOTONIC) - is->bench_epoch) / 1e6, vp->pts);
+#endif
+                        /* Exercise the first texture update before starting the clocks.
+                         * Keep the same picture in the queue for normal presentation. */
+                        SDL_VoutDisplayYUVOverlay(ffp->vout, vp->bmp);
+                        goto display;
+                    }
+                }
+                if (!is->step && !is->seek_req &&
+                    !ffp->first_video_frame_rendered &&
+                    is->viddec.finished != is->videoq.serial &&
+                    now < is->video_preroll_deadline &&
+                    (queued < FFMIN(ffp->video_preroll_frames, is->pictq.max_size - 1) ||
+                     (is->audio_st && is->auddec.finished != is->audioq.serial &&
+                      pcm_queued < (ffp->seek_at_start > 0 ? 8 : 24))))
+                    goto display;
+                is->video_preroll_done = 1;
+                is->frame_timer = now / 1000000.0;
+                if (ffp->first_video_frame_rendered)
+                    release_startup_audio(ffp);
+#if IJK_BENCHMARK_PLAYBACK
+                ALOGI("BiliStart prerollReady t=%.3f pictq=%d pcmq=%d",
+                      (ijk_bench_clock_us(CLOCK_MONOTONIC) - is->bench_epoch) / 1e6, queued, pcm_queued);
+#endif
+            }
 
             /* compute nominal last_duration */
             last_duration = vp_duration(is, lastvp, vp);
@@ -1413,8 +1657,12 @@ retry:
         }
 display:
         /* display picture */
-        if (!ffp->display_disable && is->force_refresh && is->show_mode == SHOW_MODE_VIDEO && is->pictq.rindex_shown)
+        if (!is->initial_start_seek_pending && !ffp->display_disable && is->force_refresh &&
+            is->show_mode == SHOW_MODE_VIDEO && is->pictq.rindex_shown) {
             video_display2(ffp);
+            if (ffp->framedrop == 0 && !is->paused && frame_queue_nb_remaining(&is->pictq) > 0)
+                *remaining_time = 0.0;
+        }
     }
     is->force_refresh = 0;
     if (ffp->show_status) {
@@ -1686,6 +1934,10 @@ static int queue_picture(FFPlayer *ffp, AVFrame *src_frame, double pts, double d
 #endif
         frame_queue_push(&is->pictq);
         if (!is->viddec.first_frame_decoded) {
+#if IJK_BENCHMARK_PLAYBACK
+            ALOGI("BiliStart firstVideoQueued t=%.3f pts=%.3f",
+                  (ijk_bench_clock_us(CLOCK_MONOTONIC) - is->bench_epoch) / 1e6, pts);
+#endif
             ALOGD("Video: first frame decoded\n");
             ffp_notify_msg1(ffp, FFP_MSG_VIDEO_DECODED_START);
             is->viddec.first_frame_decoded_time = SDL_GetTickHR();
@@ -1695,14 +1947,75 @@ static int queue_picture(FFPlayer *ffp, AVFrame *src_frame, double pts, double d
     return 0;
 }
 
+#if IJK_BENCHMARK_PLAYBACK
+static int64_t bench_decode_runqueue_ns(void)
+{
+#if defined(__ANDROID__)
+    char path[64], buf[128];
+    snprintf(path, sizeof(path), "/proc/self/task/%d/schedstat", (int)gettid());
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        ssize_t size = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (size > 0) {
+            char *next;
+            buf[size] = 0;
+            strtoll(buf, &next, 10);
+            if (*next == ' ')
+                return strtoll(next, NULL, 10);
+        }
+    }
+#endif
+    return -1;
+}
+
+#endif
+
 static int get_video_frame(FFPlayer *ffp, AVFrame *frame)
 {
     VideoState *is = ffp->is;
     int got_picture;
 
     ffp_video_statistic_l(ffp);
+#if IJK_BENCHMARK_PLAYBACK
+    const int measure = is->bench_video_frames_decoded < 250 ||
+                        (is->bench_video_frames_decoded >= 700 && is->bench_video_frames_decoded < 775);
+    IJK_BenchStamp begin, end;
+    if (measure) {
+        begin = ijk_bench_stamp();
+        if (is->bench_video_frames_decoded % 25 == 0) {
+            is->bench_decode_batch_start = begin;
+            is->bench_decode_batch_start.cpu_us = ijk_bench_clock_us(CLOCK_PROCESS_CPUTIME_ID);
+            is->bench_decode_queue_ns = bench_decode_runqueue_ns();
+            is->bench_decode_batch_cpu_us = 0;
+            is->bench_decode_batch_wall_us = 0;
+        }
+    }
+#endif
     if ((got_picture = decoder_decode_frame(ffp, &is->viddec, frame, NULL)) < 0)
         return -1;
+#if IJK_BENCHMARK_PLAYBACK
+    if (got_picture) {
+        ++is->bench_video_frames_decoded;
+        if (measure) {
+            end = ijk_bench_stamp();
+            is->bench_decode_batch_cpu_us += end.cpu_us - begin.cpu_us;
+            is->bench_decode_batch_wall_us += end.wall_us - begin.wall_us;
+            if (is->bench_video_frames_decoded % 25 == 0) {
+                const int64_t queued_ns = bench_decode_runqueue_ns();
+                const double runqueue_ms = is->bench_decode_queue_ns >= 0 && queued_ns >= is->bench_decode_queue_ns
+                    ? (queued_ns - is->bench_decode_queue_ns) / 1e6 : -1.0;
+                ALOGI("BiliDecode frames=%d pts=%.3f spanMs=%.1f decodeWallMs=%.1f decodeCpuMs=%.1f processCpuMs=%.1f runqueueMs=%.1f pictq=%d videoq=%d",
+                      is->bench_video_frames_decoded, av_q2d(is->video_st->time_base) * frame->pts,
+                      (end.wall_us - is->bench_decode_batch_start.wall_us) / 1e3,
+                      is->bench_decode_batch_wall_us / 1e3, is->bench_decode_batch_cpu_us / 1e3,
+                      (ijk_bench_clock_us(CLOCK_PROCESS_CPUTIME_ID) - is->bench_decode_batch_start.cpu_us) / 1e3,
+                      runqueue_ms,
+                      frame_queue_nb_remaining(&is->pictq), is->videoq.nb_packets);
+            }
+        }
+    }
+#endif
 
     if (got_picture) {
         double dpts = NAN;
@@ -2005,6 +2318,12 @@ static int audio_thread(void *arg)
 
     if (!frame)
         return AVERROR(ENOMEM);
+
+#if defined(__ANDROID__)
+    /* The queue keeps several seconds ahead on slow ARM devices. Give the
+     * video decoder the single core when both threads are runnable. */
+    setpriority(PRIO_PROCESS, 0, 5);
+#endif
 
     do {
         ffp_audio_statistic_l(ffp);
@@ -2480,20 +2799,18 @@ static int audio_decode_frame(FFPlayer *ffp)
     int translate_time = 1;
 #endif
 
-    if (is->paused || is->step)
+    if (is->paused || is->step || is->audio_video_stall)
         return -1;
 
     if (ffp->sync_av_start &&                       /* sync enabled */
         is->video_st &&                             /* has video stream */
-        !is->viddec.first_frame_decoded &&          /* not hot */
+        (!is->viddec.first_frame_decoded ||
+         (ffp->framedrop == 0 && !ffp->display_disable && !ffp->first_video_frame_rendered)) &&
         is->viddec.finished != is->videoq.serial) { /* not finished */
         /* waiting for first video frame */
         Uint64 now = SDL_GetTickHR();
-        if (now < is->viddec.first_frame_decoded_time ||
-            now > is->viddec.first_frame_decoded_time + 2000) {
-            is->viddec.first_frame_decoded = 1;
-        } else {
-            /* video pipeline is not ready yet */
+        if (now >= is->viddec.first_frame_decoded_time &&
+            now - is->viddec.first_frame_decoded_time <= 2000) {
             return -1;
         }
     }
@@ -2506,8 +2823,18 @@ reload:
             av_usleep (1000);
         }
 #endif
+#if IJK_BENCHMARK_PLAYBACK
+        int64_t pcm_wait_start = av_gettime_relative();
+#endif
         if (!(af = frame_queue_peek_readable(&is->sampq)))
             return -1;
+#if IJK_BENCHMARK_PLAYBACK
+        int64_t pcm_wait_us = av_gettime_relative() - pcm_wait_start;
+        if (pcm_wait_us > 25000)
+            ALOGI("BiliAudio pcmWaitMs=%.1f pts=%.3f audioq=%d pictq=%d videoq=%d",
+                  pcm_wait_us / 1e3, af->pts, is->audioq.nb_packets,
+                  frame_queue_nb_remaining(&is->pictq), is->videoq.nb_packets);
+#endif
         frame_queue_next(&is->sampq);
     } while (af->serial != is->audioq.serial);
 
@@ -2593,14 +2920,19 @@ reload:
         resampled_data_size = len2 * is->audio_tgt.channels * bytes_per_sample;
 #if defined(__ANDROID__)
         if (ffp->soundtouch_enable && ffp->pf_playback_rate != 1.0f && !is->abort_request) {
-            av_fast_malloc(&is->audio_new_buf, &is->audio_new_buf_size, out_size * translate_time);
-            for (int i = 0; i < (resampled_data_size / 2); i++)
-            {
-                is->audio_new_buf[i] = (is->audio_buf1[i * 2] | (is->audio_buf1[i * 2 + 1] << 8));
-            }
+            if (out_size > INT_MAX / translate_time || bytes_per_sample != sizeof(int16_t))
+                return AVERROR(EINVAL);
+            av_fast_malloc(&is->audio_new_buf, &is->audio_new_buf_size, (size_t)out_size * translate_time);
+            if (!is->audio_new_buf)
+                return AVERROR(ENOMEM);
+            memcpy(is->audio_new_buf, is->audio_buf1, resampled_data_size);
 
-            int ret_len = ijk_soundtouch_translate(is->handle, is->audio_new_buf, (float)(ffp->pf_playback_rate), (float)(1.0f/ffp->pf_playback_rate),
-                    resampled_data_size / 2, bytes_per_sample, is->audio_tgt.channels, af->frame->sample_rate);
+            int ret_len = ijk_soundtouch_translate(is->handle, is->audio_new_buf,
+                    ffp->pf_playback_rate, 1.0f / ffp->pf_playback_rate,
+                    len2, FFMIN(is->audio_new_buf_size, INT_MAX),
+                    is->audio_tgt.channels, is->audio_tgt.freq);
+            if (ret_len < 0)
+                return ret_len;
             if (ret_len > 0) {
                 is->audio_buf = (uint8_t*)is->audio_new_buf;
                 resampled_data_size = ret_len;
@@ -2632,6 +2964,11 @@ reload:
     }
 #endif
     if (!is->auddec.first_frame_decoded) {
+#if IJK_BENCHMARK_PLAYBACK
+        ALOGI("BiliStart firstPcm t=%.3f pts=%.3f pictq=%d",
+              (ijk_bench_clock_us(CLOCK_MONOTONIC) - is->bench_epoch) / 1e6,
+              af->pts, frame_queue_nb_remaining(&is->pictq));
+#endif
         ALOGD("avcodec/Audio: first frame decoded\n");
         ffp_notify_msg1(ffp, FFP_MSG_AUDIO_DECODED_START);
         is->auddec.first_frame_decoded_time = SDL_GetTickHR();
@@ -2646,6 +2983,7 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
     FFPlayer *ffp = opaque;
     VideoState *is = ffp->is;
     int audio_size, len1;
+    int has_pcm = 0;
     if (!ffp || !is) {
         memset(stream, 0, len);
         return;
@@ -2693,6 +3031,8 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
         len1 = is->audio_buf_size - is->audio_buf_index;
         if (len1 > len)
             len1 = len;
+        if (is->audio_buf && len1 > 0)
+            has_pcm = 1;
         if (!is->muted && is->audio_buf && is->audio_volume == SDL_MIX_MAXVOLUME)
             memcpy(stream, (uint8_t *)is->audio_buf + is->audio_buf_index, len1);
         else {
@@ -2706,16 +3046,16 @@ static void sdl_audio_callback(void *opaque, Uint8 *stream, int len)
     }
     is->audio_write_buf_size = is->audio_buf_size - is->audio_buf_index;
     /* Let's assume the audio driver that is used by SDL has two periods. */
-    if (!isnan(is->audio_clock)) {
+    if (has_pcm && !isnan(is->audio_clock)) {
         set_clock_at(&is->audclk, is->audio_clock - (double)(is->audio_write_buf_size) / is->audio_tgt.bytes_per_sec - SDL_AoutGetLatencySeconds(ffp->aout), is->audio_clock_serial, ffp->audio_callback_time / 1000000.0);
         sync_clock_to_slave(&is->extclk, &is->audclk);
     }
-    if (!ffp->first_audio_frame_rendered) {
+    if (has_pcm && !ffp->first_audio_frame_rendered) {
         ffp->first_audio_frame_rendered = 1;
         ffp_notify_msg1(ffp, FFP_MSG_AUDIO_RENDERING_START);
     }
 
-    if (is->latest_audio_seek_load_serial == is->audio_clock_serial) {
+    if (has_pcm && is->latest_audio_seek_load_serial == is->audio_clock_serial) {
         int latest_audio_seek_load_serial = __atomic_exchange_n(&(is->latest_audio_seek_load_serial), -1, memory_order_seq_cst);
         if (latest_audio_seek_load_serial == is->audio_clock_serial) {
             if (ffp->av_sync_type == AV_SYNC_AUDIO_MASTER) {
@@ -2850,7 +3190,16 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
         case AVMEDIA_TYPE_VIDEO   : is->last_video_stream    = stream_index; forced_codec_name = ffp->video_codec_name; break;
         default: break;
     }
-    if (forced_codec_name)
+    if (avctx->codec_type == AVMEDIA_TYPE_AUDIO) {
+        const char *preferred_name = forced_codec_name;
+        if (!preferred_name && avctx->codec_id == AV_CODEC_ID_AAC)
+            preferred_name = (av_get_cpu_flags() & AV_CPU_FLAG_VFP) ? "aac" : "aac_fixed";
+        if (preferred_name) {
+            AVCodec *preferred = avcodec_find_decoder_by_name(preferred_name);
+            if (preferred && preferred->id == avctx->codec_id)
+                codec = preferred;
+        }
+    } else if (forced_codec_name)
         codec = avcodec_find_decoder_by_name(forced_codec_name);
     if (!codec) {
         if (forced_codec_name) av_log(NULL, AV_LOG_WARNING,
@@ -2874,6 +3223,10 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
 #endif
     if (ffp->fast)
         avctx->flags2 |= AV_CODEC_FLAG2_FAST;
+    /* Single-core ARMv6 targets: guess-MVS error concealment burned ~5% of
+     * decode wall time with pixel-identical output on physical-truncated VOD;
+     * verified via BILI_NO_ERR_CONCEAL hash A/B (240 frames identical). */
+    avctx->error_concealment = 0;
 #if FF_API_EMU_EDGE
     if(codec->capabilities & AV_CODEC_CAP_DR1)
         avctx->flags |= CODEC_FLAG_EMU_EDGE;
@@ -2889,6 +3242,24 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
     if ((ret = avcodec_open2(avctx, codec, &opts)) < 0) {
         goto fail;
     }
+    if (ffp->video_preroll_frames && avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+        ALOGI("PlaybackDecoder codec=%s threads=%d activeThreadType=%d profile=%d size=%dx%d",
+              codec->name, avctx->thread_count, avctx->active_thread_type,
+              avctx->profile, avctx->width, avctx->height);
+    }
+#if IJK_BENCHMARK_PLAYBACK
+    if (avctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+        AVRational rate = av_guess_frame_rate(ic, ic->streams[stream_index], NULL);
+        ALOGI("BiliBench decoder=video:%s profile=%d size=%dx%d rate=%d/%d threads=%d activeThreadType=%d",
+              codec->name, avctx->profile, avctx->width, avctx->height, rate.num, rate.den,
+              avctx->thread_count, avctx->active_thread_type);
+    } else if (avctx->codec_type == AVMEDIA_TYPE_AUDIO) {
+        ALOGI("BiliBench decoder=audio:%s profile=%d sampleRate=%d",
+              codec->name, avctx->profile, avctx->sample_rate);
+    }
+#endif
+    if (avctx->codec_type == AVMEDIA_TYPE_AUDIO)
+        av_log(ffp, AV_LOG_INFO, "Audio decoder: %s\n", codec->name);
     if ((t = av_dict_get(opts, "", NULL, AV_DICT_IGNORE_SUFFIX))) {
         av_log(NULL, AV_LOG_ERROR, "Option %s not found.\n", t->key);
 #ifdef FFP_MERGE
@@ -2953,7 +3324,9 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
         }
         if ((ret = decoder_start(&is->auddec, audio_thread, ffp, "ff_audio_dec")) < 0)
             goto out;
-        SDL_AoutPauseAudio(ffp->aout, 0);
+        SDL_LockMutex(is->play_mutex);
+        SDL_AoutPauseAudio(ffp->aout, is->audio_preroll_pending);
+        SDL_UnlockMutex(is->play_mutex);
         break;
     case AVMEDIA_TYPE_VIDEO:
         is->video_stream = stream_index;
@@ -2979,9 +3352,6 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
             if (!ffp->node_vdec)
                 goto fail;
         }
-        if ((ret = decoder_start(&is->viddec, video_thread, ffp, "ff_video_dec")) < 0)
-            goto out;
-
         is->queue_attachments_req = 1;
 
         if (ffp->max_fps >= 0) {
@@ -3006,11 +3376,14 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
             }
         }
 
-        if (is->is_video_high_fps) {
+        if (is->is_video_high_fps && avctx->skip_frame != AVDISCARD_NONE) {
             avctx->skip_frame       = FFMAX(avctx->skip_frame, AVDISCARD_NONREF);
             avctx->skip_loop_filter = FFMAX(avctx->skip_loop_filter, AVDISCARD_NONREF);
             avctx->skip_idct        = FFMAX(avctx->skip_loop_filter, AVDISCARD_NONREF);
         }
+
+        if ((ret = decoder_start(&is->viddec, video_thread, ffp, "ff_video_dec")) < 0)
+            goto out;
 
         break;
     case AVMEDIA_TYPE_SUBTITLE:
@@ -3229,6 +3602,9 @@ static int read_thread(void *arg)
 
     is->realtime = is_realtime(ic);
 
+#if IJK_BENCHMARK_PLAYBACK
+    ALOGI("BiliBench demuxer=%s", ic->iformat->name);
+#endif
     av_dump_format(ic, 0, is->filename, 0);
 
     int video_stream_count = 0;
@@ -3288,6 +3664,15 @@ static int read_thread(void *arg)
     }
 #endif
 
+    /* Audio output stays paused while both decoders fill the initial queues. */
+    if (ffp->video_preroll_frames && st_index[AVMEDIA_TYPE_VIDEO] >= 0 &&
+        !ffp->display_disable &&
+        !(ic->streams[st_index[AVMEDIA_TYPE_VIDEO]]->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+        SDL_LockMutex(is->play_mutex);
+        is->audio_preroll_pending = 1;
+        is->initial_start_seek_pending = ffp->seek_at_start > 0;
+        SDL_UnlockMutex(is->play_mutex);
+    }
     /* open the streams */
     if (st_index[AVMEDIA_TYPE_AUDIO] >= 0) {
         stream_component_open(ffp, st_index[AVMEDIA_TYPE_AUDIO]);
@@ -3306,6 +3691,8 @@ static int read_thread(void *arg)
     if (st_index[AVMEDIA_TYPE_SUBTITLE] >= 0) {
         stream_component_open(ffp, st_index[AVMEDIA_TYPE_SUBTITLE]);
     }
+    if (ffp->video_preroll_frames && is->video_stream < 0)
+        release_startup_audio(ffp);
     ffp_notify_msg1(ffp, FFP_MSG_COMPONENT_OPEN);
 
     if (!ffp->ijkmeta_delay_init) {
@@ -3428,6 +3815,7 @@ static int read_thread(void *arg)
                 is->frame_timer = av_gettime_relative() / 1000000.0;
             ffp->dcc.current_high_water_mark_in_ms = ffp->dcc.first_high_water_mark_in_ms;
             is->seek_req = 0;
+            is->initial_start_seek_pending = 0;
             is->queue_attachments_req = 1;
             is->eof = 0;
 #ifdef FFP_MERGE
@@ -3722,6 +4110,11 @@ static VideoState *stream_open(FFPlayer *ffp, const char *filename, AVInputForma
     is->accurate_seek_mutex = SDL_CreateMutex();
     ffp->is = is;
     is->pause_req = !ffp->start_on_prepared;
+#if IJK_BENCHMARK_PLAYBACK
+    is->bench_epoch = ijk_bench_clock_us(CLOCK_MONOTONIC);
+    is->bench_process_start = ijk_bench_clock_us(CLOCK_PROCESS_CPUTIME_ID);
+    is->pictq.bench_epoch = is->sampq.bench_epoch = is->bench_epoch;
+#endif
 
     is->video_refresh_tid = SDL_CreateThreadEx(&is->_video_refresh_tid, video_refresh_thread, ffp, "ff_vout");
     if (!is->video_refresh_tid) {
@@ -3782,8 +4175,37 @@ static int video_refresh_thread(void *arg)
     SDL_SetThreadPriority(SDL_THREAD_PRIORITY_LOW);
     double remaining_time = 0.0;
     while (!is->abort_request) {
-        if (remaining_time > 0.0)
-            av_usleep((int)(int64_t)(remaining_time * 1000000.0));
+        if (remaining_time > 0.0) {
+            if (ffp->framedrop == 0 && is->show_mode == SHOW_MODE_VIDEO &&
+                !is->paused && !is->force_refresh &&
+                frame_queue_nb_remaining(&is->pictq) == 0) {
+                FrameQueue *queue = &is->pictq;
+                SDL_LockMutex(queue->mutex);
+                if (!is->abort_request && frame_queue_nb_remaining(queue) == 0) {
+#if IJK_BENCHMARK_PLAYBACK
+                    IJK_BenchStamp start = ijk_bench_stamp();
+#endif
+                    SDL_CondWaitTimeout(queue->cond, queue->mutex, (unsigned)(remaining_time * 1000.0 + 0.5));
+#if IJK_BENCHMARK_PLAYBACK
+                    ijk_bench_record(is->bench_picture_empty, is->bench_epoch, start, ijk_bench_stamp());
+#endif
+                }
+                SDL_UnlockMutex(queue->mutex);
+            } else {
+#if IJK_BENCHMARK_PLAYBACK
+                int pacing = !is->paused && is->show_mode == SHOW_MODE_VIDEO &&
+                             frame_queue_nb_remaining(&is->pictq) > 0;
+                IJK_BenchStamp start;
+                if (pacing)
+                    start = ijk_bench_stamp();
+#endif
+                av_usleep((int)(int64_t)(remaining_time * 1000000.0));
+#if IJK_BENCHMARK_PLAYBACK
+                if (pacing)
+                    ijk_bench_record(is->bench_pace, is->bench_epoch, start, ijk_bench_stamp());
+#endif
+            }
+        }
         remaining_time = REFRESH_RATE;
         if (is->show_mode != SHOW_MODE_NONE && (!is->paused || is->force_refresh))
             video_refresh(ffp, &remaining_time);
@@ -4207,6 +4629,8 @@ void ffp_set_overlay_format(FFPlayer *ffp, int chroma_fourcc)
 {
     switch (chroma_fourcc) {
         case SDL_FCC__GLES2:
+        case SDL_FCC__GLES2_RGBA8888:
+        case SDL_FCC__GLES2_RGB565:
         case SDL_FCC_I420:
         case SDL_FCC_YV12:
         case SDL_FCC_RV16:

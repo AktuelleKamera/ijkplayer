@@ -85,6 +85,9 @@ LOCAL_SRC_FILES += ijkavutil/ijktree.c
 LOCAL_SRC_FILES += ijkavutil/ijkfifo.c
 LOCAL_SRC_FILES += ijkavutil/ijkstl.cpp
 
+ifeq ($(IJK_BENCHMARK_PLAYBACK),1)
+LOCAL_CFLAGS += -DIJK_BENCHMARK_PLAYBACK=1
+endif
 ifeq ($(IJK_ANDROID_MONOLITHIC),1)
 LOCAL_CFLAGS += -DIJK_ANDROID_MONOLITHIC=1
 LOCAL_WHOLE_STATIC_LIBRARIES := ijksdl ijkffmpeg_static
