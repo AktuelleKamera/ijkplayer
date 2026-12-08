@@ -250,7 +250,7 @@ if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-r30-key ] ||
     printf '%s\n' "$CONFIG_KEY" > ffbuild/ff448-r30-key
 fi
 
-for component in DASH_DEMUXER LIBXML2 MOV_MUXER MP4_MUXER H264_DECODER AAC_DECODER HEVC_DECODER; do
+for component in FLV_DEMUXER DASH_DEMUXER LIBXML2 MOV_MUXER MP4_MUXER H264_DECODER AAC_DECODER HEVC_DECODER; do
     grep -qx "#define CONFIG_${component} 1" config.h || {
         echo "FFmpeg 4.4.8 is missing CONFIG_${component}" >&2
         exit 1
