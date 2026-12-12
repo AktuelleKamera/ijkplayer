@@ -23,6 +23,13 @@
 #if defined(BILICLASSIC_R30_ARMV6_DISPATCH) && !defined(BILICLASSIC_ARMV6_DSP_OBJECT)
 #include "libavutil/cpu.h"
 #include "arm/h264_runtime_armv6.h"
+static int h264chroma_armv6_dispatch_enabled(void)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = (av_get_cpu_flags() & AV_CPU_FLAG_ARMV6) != 0;
+    return enabled;
+}
 #endif
 
 #define BIT_DEPTH 8
@@ -134,7 +141,7 @@ CHROMA_ARMV6(8, avg, 1)
 av_cold void ff_h264chroma_init(H264ChromaContext *c, int bit_depth)
 {
 #if defined(BILICLASSIC_R30_ARMV6_DISPATCH) && !defined(BILICLASSIC_ARMV6_DSP_OBJECT)
-    if (bit_depth == 8 && (av_get_cpu_flags() & AV_CPU_FLAG_ARMV6)) {
+    if (bit_depth == 8 && h264chroma_armv6_dispatch_enabled()) {
         ff_h264chroma_init_runtime_armv6(c, bit_depth);
         return;
     }

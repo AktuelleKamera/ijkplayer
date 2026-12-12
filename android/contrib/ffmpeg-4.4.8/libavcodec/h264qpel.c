@@ -24,6 +24,13 @@
 #if defined(BILICLASSIC_R30_ARMV6_DISPATCH) && !defined(BILICLASSIC_ARMV6_DSP_OBJECT)
 #include "libavutil/cpu.h"
 #include "arm/h264_runtime_armv6.h"
+static int h264_armv6_dispatch_enabled(void)
+{
+    static int enabled = -1;
+    if (enabled < 0)
+        enabled = (av_get_cpu_flags() & AV_CPU_FLAG_ARMV6) != 0;
+    return enabled;
+}
 #endif
 
 #define pixeltmp int16_t
@@ -249,7 +256,7 @@ av_cold void ff_h264qpel_init(H264QpelContext *c, int bit_depth)
     SET_QPEL(8);
 #else
 #if defined(BILICLASSIC_R30_ARMV6_DISPATCH)
-    if (bit_depth == 8 && (av_get_cpu_flags() & AV_CPU_FLAG_ARMV6)) {
+    if (bit_depth == 8 && h264_armv6_dispatch_enabled()) {
         ff_h264qpel_init_runtime_armv6(c, bit_depth);
         return;
     }
