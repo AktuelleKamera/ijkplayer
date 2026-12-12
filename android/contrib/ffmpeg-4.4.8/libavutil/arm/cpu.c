@@ -49,36 +49,6 @@
 #define HWCAP_VFPv3     (1 << 13)
 #define HWCAP_TLS       (1 << 15)
 
-#if defined(BILICLASSIC_R30_ARMV6_DISPATCH)
-static int arm_supports_unaligned_word_access(void)
-{
-    FILE *f = fopen("/proc/cpuinfo", "r");
-    char buf[200];
-    int supported = 0;
-    int has_halfword = 0;
-
-    if (!f)
-        return 0;
-
-    while (fgets(buf, sizeof(buf), f)) {
-        if (av_strstart(buf, "CPU architecture", NULL)) {
-            const char *value = strchr(buf, ':');
-            supported = value && atoi(value + 1) >= 6;
-        } else if (av_strstart(buf, "Features", NULL)) {
-            size_t len = strcspn(buf, "\r\n");
-            if (len + 1 < sizeof(buf)) {
-                buf[len] = ' ';
-                buf[len + 1] = '\0';
-            }
-            has_halfword = strstr(buf, " half ") != NULL;
-        }
-    }
-
-    fclose(f);
-    return supported && has_halfword;
-}
-#endif
-
 #if !defined(BILICLASSIC_RUNTIME_VFP)
 static int get_hwcap(uint32_t *hwcap)
 {
@@ -203,9 +173,10 @@ int ff_get_cpu_flags_arm(void)
         flags |= AV_CPU_FLAG_ARMV6;
 
 #if defined(BILICLASSIC_R30_ARMV6_DISPATCH)
-    /* The optional DSP uses unaligned word accesses, which ARMv5 faults on. */
+    /* ARMv6 integer DSP is independent of VFP/EDSP. Do not infer it from
+     * optional HWCAP bits such as TLS, which some old kernels misreport. */
     flags &= ~AV_CPU_FLAG_ARMV6;
-    if (arm_arch >= 6 && arm_supports_unaligned_word_access())
+    if (arm_arch >= 6)
         flags |= AV_CPU_FLAG_ARMV6;
 #endif
 
