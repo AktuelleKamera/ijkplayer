@@ -216,6 +216,47 @@ Dream hardware validation is still pending.
 
 - riscv64 (Android 15+): NDK r27d, FFmpeg 4.4.8 with `--arch=c --disable-asm --disable-inline-asm`, module `android/ijkplayer/ijkplayer-riscv64`.
 
+### Native WolfSSL TLS (optional)
+
+The Android FFmpeg build can use the vendored WolfSSL source as its native TLS
+backend. When enabled, FFmpeg's `tls://` and `https://` protocols use WolfSSL
+statically linked into `libijkffmpeg.so`; applications do not need the
+BiliClassic Java/JNI WolfSSL wrapper or a separate `libssl.so`.
+
+Set `IJK_WOLFSSL_ROOT` to a WolfSSL source checkout before building FFmpeg. For
+example, with NDK r30 and the legacy sysroot bundle used for old Android ABIs:
+
+```bash
+export ANDROID_NDK=/path/to/ndk-r30
+export ANDROID_NDK_LEGACY_SYSROOT=/path/to/r10e
+export IJK_WOLFSSL_ROOT=/path/to/wolfssl
+
+# ARMv5 / API 3
+export IJK_NDK_R30_API3_ARMEABI=1
+bash android/contrib/compile-ffmpeg.sh --clang armv5
+
+# ARMv7a / API 8
+export IJK_NDK_R30_API8=1
+bash android/contrib/compile-ffmpeg.sh --clang armv7a
+```
+
+Unset `IJK_WOLFSSL_ROOT` to build without WolfSSL. The minimal profile supports
+TLS 1.2/1.3, ECC/Curve25519, RSA certificate verification, AES-GCM, and
+ChaCha20-Poly1305. If `tls_verify=1` is requested, the bundled Mozilla-derived
+GlobalSign roots are used; a supplied `ca_file` overrides them. Verification
+checks the certificate chain and requested hostname or IP. The curated roots
+cover currently observed Bilibili API/CDN chains; refresh
+`android/contrib/certs/bilibili-api-roots.pem` as CA issuers rotate.
+
+The isolated API 3 armeabi and API 8 armeabi-v7a builds complete with
+`CONFIG_WOLFSSL=1`, `CONFIG_TLS_PROTOCOL=1`, `CONFIG_HTTPS_PROTOCOL=1`, and
+`CONFIG_OPENSSL=0`; the final FFmpeg libraries include the bundled roots and
+have no OpenSSL or WolfSSL shared-library dependency. **On-device HTTPS
+handshake verification is still pending**:
+the available Android 1.0 emulator's system linker cannot run the standalone
+test executable, and the Android 2.2 handset is not currently connected. The
+test sources and detailed notes are in `android/contrib/wolfssl-ffmpeg.md`.
+
 ### Build iOS
 ```
 git clone https://github.com/Bilibili/ijkplayer.git ijkplayer-ios

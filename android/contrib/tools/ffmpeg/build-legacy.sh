@@ -43,6 +43,9 @@ ARCH_FLAGS=""
 EXTRA_CFLAGS=""
 PERFORMANCE_MAKEFILE=""
 RISCV=0
+WOLFSSL_LIB=
+WOLFSSL_CFLAGS=
+WOLFSSL_ROOT=
 
 case "$FF_ARCH" in
     armv5)
@@ -147,6 +150,28 @@ if [ "$RISCV" = 1 ]; then
     CC_BIN=$(native_path "$CC_BIN")
 fi
 
+if [ -n "${IJK_WOLFSSL_ROOT:-}" ]; then
+    WOLFSSL_ROOT=$IJK_WOLFSSL_ROOT
+    case "$(uname -s)" in
+        MSYS*|MINGW*|CYGWIN*) WOLFSSL_ROOT=$(cygpath -u "$WOLFSSL_ROOT") ;;
+    esac
+    WOLFSSL_BUILD=$ARCH_ROOT/wolfssl
+    export IJK_WOLFSSL_API=$PLATFORM
+    WOLFSSL_ABI_FLAGS=()
+    case "$FF_ARCH" in
+        armv5) WOLFSSL_ABI_FLAGS=(-march=armv5te -mfloat-abi=soft -msoft-float) ;;
+        armv7a) WOLFSSL_ABI_FLAGS=(-march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16 -mthumb) ;;
+        mips) WOLFSSL_ABI_FLAGS=(-mips32r2 -msoft-float) ;;
+        mips64) WOLFSSL_ABI_FLAGS=(-march=mips64r6) ;;
+    esac
+    bash "$TOOLS/ffmpeg/build-wolfssl.sh" "$WOLFSSL_ROOT" "$CC_BIN" "$AR_BIN" \
+        "$SYSROOT" "$WOLFSSL_BUILD" "${WOLFSSL_ABI_FLAGS[@]}"
+    WOLFSSL_LIB=$WOLFSSL_BUILD/libwolfssl.a
+    WOLFSSL_CFLAGS="-DWOLFSSL_USER_SETTINGS -I$WOLFSSL_BUILD/config -I$WOLFSSL_ROOT"
+    COMMON_FF_CFG_FLAGS+=" --enable-wolfssl"
+    export IJK_WOLFSSL_LIB=$WOLFSSL_LIB
+fi
+
 XML_PREFIX=$BUILD_DIR/xml-lite
 mkdir -p "$XML_PREFIX/lib" "$XML_PREFIX/include/libxml2"
 cp -R "$XML_SOURCE/libxml" "$XML_PREFIX/include/libxml2/"
@@ -163,7 +188,7 @@ fi
 "$AR_BIN" crs "$XML_PREFIX/lib/libxml2.a" "$XML_PREFIX/lib/parser.o"
 
 cd "$BUILD_DIR"
-CONFIG_KEY=$(printf '%s\n' "$COMMON_FF_CFG_FLAGS" "$ARCH_FLAGS" "$EXTRA_CFLAGS" "$SYSROOT" "${EXTRA_ARGS[@]}" "${TOOL_FLAGS[@]}" | cksum)
+CONFIG_KEY=$(printf '%s\n' "$COMMON_FF_CFG_FLAGS" "$ARCH_FLAGS" "$EXTRA_CFLAGS" "$SYSROOT" "$WOLFSSL_ROOT" "$WOLFSSL_CFLAGS" "${EXTRA_ARGS[@]}" "${TOOL_FLAGS[@]}" | cksum)
 if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-key ] ||
    [ "$(cat ffbuild/ff448-key)" != "$CONFIG_KEY" ]; then
     bash "$FF_SOURCE/configure" $COMMON_FF_CFG_FLAGS \
@@ -171,7 +196,7 @@ if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-key ] ||
         --prefix="$PREFIX" --enable-pic --enable-small --disable-debug \
         --disable-autodetect --enable-libxml2 \
         --pkg-config="$TOOLS/arm-linux-androideabi-pkg-config" \
-        --extra-cflags="-DANDROID -DNDEBUG -Os -ffunction-sections -fdata-sections $EXTRA_CFLAGS" \
+        --extra-cflags="-DANDROID -DNDEBUG -Os -ffunction-sections -fdata-sections $EXTRA_CFLAGS $WOLFSSL_CFLAGS" \
         "${TOOL_FLAGS[@]}" $ARCH_FLAGS "${EXTRA_ARGS[@]}" \
         > configure.log 2>&1 || { tail -n 30 configure.log; exit 1; }
     printf '%s\n' "$CONFIG_KEY" > ffbuild/ff448-key
@@ -183,6 +208,12 @@ for component in FLV_DEMUXER DASH_DEMUXER LIBXML2 MOV_MUXER MP4_MUXER H264_DECOD
         exit 1
     }
 done
+if [ -n "$WOLFSSL_LIB" ]; then
+    grep -qx '#define CONFIG_WOLFSSL 1' config.h || {
+        echo 'WolfSSL TLS backend requested but CONFIG_WOLFSSL is not enabled' >&2
+        exit 1
+    }
+fi
 if [ "$FF_ARCH" = armv5 ]; then
     grep -qx '#define CONFIG_AAC_FIXED_DECODER 1' config.h
     grep -qx '#define HAVE_VFP 1' config.h
@@ -213,7 +244,7 @@ map=$(native_path "$TOOLS/ijklite-exports-union.map")
     -Wl,--no-undefined,-z,noexecstack,-z,text,--gc-sections \
     "-Wl,--version-script=$map" -Wl,-soname,libijkffmpeg.so \
     -Wl,--whole-archive "$PREFIX"/lib/libav*.a "$PREFIX"/lib/libsw*.a -Wl,--no-whole-archive \
-    "$XML_PREFIX/lib/libxml2.a" -lm -lz \
+    "$XML_PREFIX/lib/libxml2.a" ${WOLFSSL_LIB:+"$WOLFSSL_LIB"} -lm -lz -pthread \
     -o "$PREFIX/libijkffmpeg.so" > link.log 2>&1 || { tail -n 40 link.log; exit 1; }
 "$STRIP_BIN" --strip-unneeded -o "$PREFIX/libijkffmpeg.so.tmp" "$PREFIX/libijkffmpeg.so"
 mv -f "$PREFIX/libijkffmpeg.so.tmp" "$PREFIX/libijkffmpeg.so"

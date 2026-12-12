@@ -187,6 +187,23 @@ done
 
 . "$FF_BUILD_ROOT/../../config/module-lite.sh"
 R30_FF_CFG_FLAGS=$COMMON_FF_CFG_FLAGS
+WOLFSSL_LIB=
+WOLFSSL_CFLAGS=
+WOLFSSL_ROOT=
+if [ -n "${IJK_WOLFSSL_ROOT:-}" ]; then
+    WOLFSSL_ROOT=$IJK_WOLFSSL_ROOT
+    case "$(uname -s)" in
+        MSYS*|MINGW*|CYGWIN*) WOLFSSL_ROOT=$(cygpath -u "$WOLFSSL_ROOT") ;;
+    esac
+    WOLFSSL_BUILD=$ARCH_ROOT/wolfssl
+    export IJK_WOLFSSL_API=$API
+    bash "$TOOLS/ffmpeg/build-wolfssl.sh" "$WOLFSSL_ROOT" "$CC" "$AR" \
+        "$SYSROOT" "$WOLFSSL_BUILD" "--target=${TRIPLE}${API}" "${RUNTIME_FLAGS[@]}"
+    WOLFSSL_LIB=$WOLFSSL_BUILD/libwolfssl.a
+    WOLFSSL_CFLAGS="-DWOLFSSL_USER_SETTINGS -I$WOLFSSL_BUILD/config -I$WOLFSSL_ROOT"
+    R30_FF_CFG_FLAGS+=" --enable-wolfssl"
+    export IJK_WOLFSSL_LIB=$WOLFSSL_LIB
+fi
 EXTRA_ARGS=()
 if [ "$TRIM_FILTER_BSF" = 1 ]; then
     mapfile -t EXTRA_ARGS < "$TOOLS/ffmpeg/lite-extra.args"
@@ -231,7 +248,7 @@ elif [ -f ffbuild/config.mak ] && [ "$LTO_MODE" != off ]; then
 fi
 mkdir -p ffbuild
 printf '%s\n' "$LTO_MODE" > ffbuild/ff448-r30-lto-mode
-CONFIG_KEY=$(printf '%s\n' 'r30-api3-runtime-vfp-v6' "$REVISION" "$TRIPLE" "$API" "$SYSROOT" "$R30_FF_CFG_FLAGS" "${FF_ARCH_FLAGS[*]}" "${RUNTIME_FLAGS[*]}" "${RUNTIME_DEFS[*]}" "${CONFIG_CPU_FLAGS[*]}" "${FLOAT_AAC_FLAGS[*]}" "${FIXED_AAC_FLAGS[*]}" "${API3_H264_FLAGS[*]}" "${LEGACY_RUNTIME_ARCHIVES[*]}" ${LTO_FLAGS[@]+"${LTO_FLAGS[@]}"} ${IJK_NDK_R30_COLD_THUMB:+"cold-thumb=$COLD_THUMB"} | cksum)
+CONFIG_KEY=$(printf '%s\n' 'r30-api3-runtime-vfp-v6' "$REVISION" "$TRIPLE" "$API" "$SYSROOT" "$R30_FF_CFG_FLAGS" "$WOLFSSL_ROOT" "$WOLFSSL_CFLAGS" "${FF_ARCH_FLAGS[*]}" "${RUNTIME_FLAGS[*]}" "${RUNTIME_DEFS[*]}" "${CONFIG_CPU_FLAGS[*]}" "${FLOAT_AAC_FLAGS[*]}" "${FIXED_AAC_FLAGS[*]}" "${API3_H264_FLAGS[*]}" "${LEGACY_RUNTIME_ARCHIVES[*]}" ${LTO_FLAGS[@]+"${LTO_FLAGS[@]}"} ${IJK_NDK_R30_COLD_THUMB:+"cold-thumb=$COLD_THUMB"} | cksum)
 if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-r30-key ] ||
    [ "$(cat ffbuild/ff448-r30-key)" != "$CONFIG_KEY" ]; then
     bash "$FF_SOURCE/configure" $R30_FF_CFG_FLAGS \
@@ -240,7 +257,7 @@ if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-r30-key ] ||
         --disable-autodetect --enable-libxml2 \
         --pkg-config="$TOOLS/arm-linux-androideabi-pkg-config" \
         --cc="$CC $TARGET_FLAGS" --ar="$AR" --nm="$NM" --ranlib="$RANLIB" --strip="$STRIP" \
-        --extra-cflags="-DANDROID -DNDEBUG -Oz -ffunction-sections -fdata-sections ${RUNTIME_FLAGS[*]} ${RUNTIME_DEFS[*]} ${CONFIG_CPU_FLAGS[*]}" \
+        --extra-cflags="-DANDROID -DNDEBUG -Oz -ffunction-sections -fdata-sections ${RUNTIME_FLAGS[*]} ${RUNTIME_DEFS[*]} ${CONFIG_CPU_FLAGS[*]} $WOLFSSL_CFLAGS" \
         --extra-ldflags="-Wl,-z,max-page-size=16384" \
         "${FF_ARCH_FLAGS[@]}" > configure.log 2>&1 || { tail -n 40 configure.log; exit 1; }
     if [ "$LTO_MODE" != off ]; then
@@ -256,6 +273,12 @@ for component in FLV_DEMUXER DASH_DEMUXER LIBXML2 MOV_MUXER MP4_MUXER H264_DECOD
         exit 1
     }
 done
+if [ -n "$WOLFSSL_LIB" ]; then
+    grep -qx '#define CONFIG_WOLFSSL 1' config.h || {
+        echo 'WolfSSL TLS backend requested but CONFIG_WOLFSSL is not enabled' >&2
+        exit 1
+    }
+fi
 if [ "$API3_EXPERIMENT" = 1 ]; then
     # FFmpeg's generic VFP instruction probe is compiled as inline asm with
     # -march=armv5te after -mfpu=vfp, so Clang rejects "fadds" despite the
@@ -382,6 +405,7 @@ if [ "$API3_EXPERIMENT" = 1 ] && [ "$API3_ARMV6_DISPATCH" = 1 ]; then
     # -nodefaultlibs prevents Clang from silently pulling ARMv7 compiler-rt.
     LINK_LIBS=(-lm -lz -ldl -lc "${LEGACY_RUNTIME_ARCHIVES[@]}")
 fi
+if [ -n "$WOLFSSL_LIB" ]; then LINK_LIBS+=("$WOLFSSL_LIB" -lm -pthread); fi
 "$CC" $TARGET_FLAGS --sysroot="$SYSROOT" -shared "${EXTRA_LINK_FLAGS[@]}" "${LTO_FLAGS[@]}" "${LINK_VARIANT_FLAGS[@]}" \
     -Wl,--no-undefined,-z,noexecstack,-z,text,--gc-sections,-z,max-page-size=16384 \
     "-Wl,--version-script=$TOOLS/ijklite-exports-union.map" \
