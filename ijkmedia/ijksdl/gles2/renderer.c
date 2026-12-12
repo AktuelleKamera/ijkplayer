@@ -73,12 +73,10 @@ void IJK_GLES2_Renderer_reset(IJK_GLES2_Renderer *renderer)
             glDeleteTextures(1, &renderer->plane_textures[i]);
             renderer->plane_textures[i] = 0;
         }
-#if IJK_BENCHMARK_PLAYBACK
         if (renderer->bench_second_textures[i]) {
             glDeleteTextures(1, &renderer->bench_second_textures[i]);
             renderer->bench_second_textures[i] = 0;
         }
-#endif
     }
 }
 

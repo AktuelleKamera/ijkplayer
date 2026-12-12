@@ -53,6 +53,7 @@
     X(void,            glEnableVertexAttribArray, (GLuint)) \
     X(void,            glGenTextures,         (GLsizei, GLuint *)) \
     X(GLint,           glGetAttribLocation,   (GLuint, const GLchar *)) \
+    X(void,            glGetIntegerv,          (GLenum, GLint *)) \
     X(void,            glGetProgramInfoLog,   (GLuint, GLsizei, GLsizei *, GLchar *)) \
     X(void,            glGetProgramiv,        (GLuint, GLenum, GLint *)) \
     X(void,            glGetShaderInfoLog,    (GLuint, GLsizei, GLsizei *, GLchar *)) \
@@ -126,6 +127,7 @@ IJK_ANW_DYN_LIST(IJK_DYN_DECL)
 #define glEnableVertexAttribArray ijk_dyn_glEnableVertexAttribArray
 #define glGenTextures           ijk_dyn_glGenTextures
 #define glGetAttribLocation     ijk_dyn_glGetAttribLocation
+#define glGetIntegerv           ijk_dyn_glGetIntegerv
 #define glGetProgramInfoLog     ijk_dyn_glGetProgramInfoLog
 #define glGetProgramiv          ijk_dyn_glGetProgramiv
 #define glGetShaderInfoLog      ijk_dyn_glGetShaderInfoLog

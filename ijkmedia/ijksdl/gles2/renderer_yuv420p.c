@@ -47,12 +47,12 @@ static GLboolean yuv420p_use(IJK_GLES2_Renderer *renderer)
     return GL_TRUE;
 }
 
-static GLsizei pot_size(GLsizei n)
+static GLsizei pot_size(GLsizei n, GLsizei max_texture_size)
 {
     GLsizei size = 1;
-    while (size < n && size < 2048)
+    while (size < n && size <= max_texture_size / 2)
         size <<= 1;
-    return size;
+    return size >= n ? size : 0;
 }
 
 struct IJK_GLES2_Renderer_Opaque {
@@ -63,10 +63,9 @@ struct IJK_GLES2_Renderer_Opaque {
     GLint right_edge_uniform;
     GLfloat luma_right, chroma_right;
     int supports_npot;
-#if IJK_BENCHMARK_PLAYBACK
+    GLint max_texture_size;
     GLsizei second_width[3], second_height[3];
     unsigned next_texture_set;
-#endif
 };
 
 static void yuv420p_destroy(IJK_GLES2_Renderer *renderer)
@@ -86,7 +85,13 @@ static GLsizei yuv420p_getBufferWidth(IJK_GLES2_Renderer *renderer, SDL_VoutOver
 static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOverlay *overlay)
 {
     if (!renderer || !overlay || overlay->planes != 3 ||
-        overlay->w <= 0 || overlay->h <= 0 || overlay->h > 2048)
+        overlay->w <= 0 || overlay->h <= 0)
+        return GL_FALSE;
+
+    IJK_GLES2_Renderer_Opaque *opaque = renderer->opaque;
+    if (!opaque || opaque->max_texture_size <= 0 ||
+        overlay->w > opaque->max_texture_size ||
+        overlay->h > opaque->max_texture_size)
         return GL_FALSE;
 
     static int s_last_log_w = -1, s_last_log_h = -1;
@@ -104,7 +109,7 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
               (const char *)&overlay->format, overlay->format,
               overlay->w, overlay->h,
               overlay->pitches[0], overlay->pitches[1], overlay->pitches[2],
-              pot_size(overlay->h));
+              pot_size(overlay->h, opaque->max_texture_size));
     }
 
     int planes[3] = { 0, 1, 2 };
@@ -122,12 +127,14 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
 
     const int src_w[3] = { overlay->w, (overlay->w + 1) / 2, (overlay->w + 1) / 2 };
     const int src_h[3] = { overlay->h, (overlay->h + 1) / 2, (overlay->h + 1) / 2 };
-    IJK_GLES2_Renderer_Opaque *opaque = renderer->opaque;
     GLsizei *width = opaque->width;
     GLsizei *height = opaque->height;
-#if IJK_BENCHMARK_PLAYBACK
     const GLuint *textures = NULL;
-    if (overlay->bench_render.texture_ring) {
+    int texture_ring = overlay->w >= 3840 && overlay->h >= 2160;
+#if IJK_BENCHMARK_PLAYBACK
+    texture_ring |= overlay->bench_render.texture_ring;
+#endif
+    if (texture_ring) {
         if (!renderer->bench_second_textures[0]) {
             glGenTextures(3, renderer->bench_second_textures);
             for (int i = 0; i < 3; ++i) {
@@ -138,7 +145,7 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             }
-            ALOGI("BiliBench texture_sets=2");
+            ALOGI("[yuv420p] 4K texture_sets=2");
         }
         if (opaque->next_texture_set) {
             width = opaque->second_width;
@@ -149,7 +156,6 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
         }
         opaque->next_texture_set ^= 1;
     }
-#endif
     const GLenum format = GL_LUMINANCE;
     const int luma_pitch = overlay->pitches[0];
     const int chroma_pitch = overlay->pitches[1];
@@ -168,18 +174,17 @@ static GLboolean yuv420p_uploadTexture(IJK_GLES2_Renderer *renderer, SDL_VoutOve
     for (int i = 0; i < 3; ++i) {
         int plane = planes[i];
         GLsizei tex_w = overlay->pitches[plane];
-        GLsizei tex_h = direct ? src_h[i] : pot_size(src_h[i]);
-        if (tex_w < src_w[i] || !overlay->pixels[plane])
+        GLsizei tex_h = direct ? src_h[i] : pot_size(src_h[i], opaque->max_texture_size);
+        if (tex_w < src_w[i] || tex_w > opaque->max_texture_size || tex_h <= 0 ||
+            tex_h > opaque->max_texture_size || !overlay->pixels[plane])
             return GL_FALSE;
         const int resize = width[i] != tex_w || height[i] != tex_h;
         // Linear filtering only reaches the first row beyond the active image.
         const int upload_h = resize ? tex_h : src_h[i] + (src_h[i] < tex_h);
         const uint8_t *src = overlay->pixels[plane];
         glActiveTexture(GL_TEXTURE0 + i);
-#if IJK_BENCHMARK_PLAYBACK
         if (textures)
             glBindTexture(GL_TEXTURE_2D, textures[i]);
-#endif
         if (!resize && (direct || tex_w == src_w[i])) {
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, tex_w, src_h[i],
                             format, GL_UNSIGNED_BYTE, src);
@@ -260,6 +265,13 @@ IJK_GLES2_Renderer *IJK_GLES2_Renderer_create_yuv420p()
     renderer->func_destroy = yuv420p_destroy;
     const char *extensions = (const char *)glGetString(GL_EXTENSIONS);
     renderer->opaque->supports_npot = extensions && strstr(extensions, "GL_OES_texture_npot");
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &renderer->opaque->max_texture_size);
+    if (renderer->opaque->max_texture_size <= 0) {
+        ALOGE("[yuv420p] invalid GL_MAX_TEXTURE_SIZE=%d", renderer->opaque->max_texture_size);
+        goto fail;
+    }
+    ALOGI("[yuv420p] GL_MAX_TEXTURE_SIZE=%d NPOT=%d",
+          renderer->opaque->max_texture_size, renderer->opaque->supports_npot);
     renderer->opaque->right_edge_uniform = glGetUniformLocation(renderer->program, "um2_RightEdge");
 
     renderer->us2_sampler[0] = glGetUniformLocation(renderer->program, "us2_SamplerX"); IJK_GLES2_checkError_TRACE("glGetUniformLocation(us2_SamplerX)");

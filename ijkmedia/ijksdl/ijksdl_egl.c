@@ -150,10 +150,17 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
         if (egl->opaque->retain_context && egl->opaque->render_tid == gettid())
             return EGL_TRUE;
         if (!eglMakeCurrent(egl->display, egl->surface, egl->surface, egl->context)) {
-            ALOGE("[EGL] elgMakeCurrent() failed (cached)\n");
-            return EGL_FALSE;
+            EGLint error = eglGetError();
+            ALOGE("[EGL] eglMakeCurrent() failed (cached), error=0x%x; rebuilding context\n",
+                  (unsigned)error);
+            /* A driver or surface lifecycle event can invalidate the context
+             * while these cached handles remain non-null. Returning here makes
+             * every subsequent frame fail against the same stale context.
+             * Drop its GL resources and rebuild the EGL objects below. */
+            IJK_EGL_terminate(egl);
+        } else {
+            return EGL_TRUE;
         }
-        return EGL_TRUE;
     }
 
     IJK_EGL_terminate(egl);

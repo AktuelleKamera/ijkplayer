@@ -44,9 +44,7 @@ typedef struct IJK_GLES2_Renderer
     GLuint vertex_shader;
     GLuint fragment_shader;
     GLuint plane_textures[IJK_GLES2_MAX_PLANE];
-#if IJK_BENCHMARK_PLAYBACK
     GLuint bench_second_textures[IJK_GLES2_MAX_PLANE];
-#endif
 
     GLuint av4_position;
     GLuint av2_texcoord;
