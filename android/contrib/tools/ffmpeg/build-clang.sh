@@ -46,7 +46,9 @@ case "$FF_ARCH" in
     riscv64) TRIPLE=riscv64-linux-android; API=35; RISCV_EXPERIMENT=1; FF_ARCH_FLAGS=(--arch=c --disable-asm --disable-inline-asm) ;;
     x86) TRIPLE=i686-linux-android; FF_ARCH_FLAGS=(--arch=x86 --cpu=i686 --disable-asm --disable-inline-asm --disable-x86asm) ;;
     x86_64) TRIPLE=x86_64-linux-android; FF_ARCH_FLAGS=(--arch=x86_64 --disable-asm --disable-x86asm) ;;
-    *) echo "Usage: $0 armv5|arm64|armv7a|x86|x86_64" >&2; exit 2 ;;
+    mips) TRIPLE=mipsel-linux-android; API=9; FF_ARCH_FLAGS=(--arch=mips --cpu=mips32 --disable-asm --disable-inline-asm); RUNTIME_FLAGS=(-march=mips32 -mhard-float -mfp32) ;;
+    mips64) TRIPLE=mips64el-linux-android; FF_ARCH_FLAGS=(--arch=mips64 --cpu=mips64r6 --disable-asm --disable-inline-asm); RUNTIME_FLAGS=(-march=mips64r6 -mhard-float) ;;
+    *) echo "Unsupported architecture: $FF_ARCH" >&2; exit 2 ;;
 esac
 case "$LTO_MODE:$FF_ARCH" in
     off:*) ;;
@@ -160,6 +162,32 @@ case "$(uname -s)" in
 esac
 LLVM=$ANDROID_NDK/toolchains/llvm/prebuilt/$HOST_TAG
 CC=$LLVM/bin/clang
+case "$FF_ARCH" in
+    mips|mips64)
+        : "${IJK_NDK_R30_MIPS_BIN:?Set IJK_NDK_R30_MIPS_BIN to custom R30 Clang/LLD bin}"
+        : "${ANDROID_NDK_LEGACY_SYSROOT:?Set ANDROID_NDK_LEGACY_SYSROOT to the NDK r10e root}"
+        case "$(uname -s)" in
+            MSYS*|MINGW*|CYGWIN*)
+                IJK_NDK_R30_MIPS_BIN=$(cygpath -u "$IJK_NDK_R30_MIPS_BIN")
+                ANDROID_NDK_LEGACY_SYSROOT=$(cygpath -u "$ANDROID_NDK_LEGACY_SYSROOT") ;;
+        esac
+        CC=$IJK_NDK_R30_MIPS_BIN/clang
+        LEGACY_SYSROOT=$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-$API/arch-$FF_ARCH
+        LEGACY_LIBGCC=$ANDROID_NDK_LEGACY_SYSROOT/toolchains/$TRIPLE-4.9/prebuilt/$HOST_TAG/lib/gcc/$TRIPLE/4.9/libgcc.a
+        [ -d "$LEGACY_SYSROOT/usr/include" ] && [ -f "$LEGACY_LIBGCC" ] || {
+            echo "Missing r10e sysroot or compiler runtime for $FF_ARCH" >&2; exit 1;
+        }
+        RUNTIME_DEFS=(-DBILICLASSIC_MIPS_LEGACY_SYSROOT=1)
+        EXTRA_LINK_FLAGS=(-nodefaultlibs -Wl,--hash-style=sysv)
+        # These legacy libgcc unwind records contain absolute relocations that
+        # LLD cannot put in a shared object. Keep the arithmetic helpers only
+        # as needed, with the original archive left intact.
+        mkdir -p "$ARCH_ROOT/runtime"
+        "$LLVM/bin/llvm-objcopy" --remove-section=.eh_frame \
+            "$LEGACY_LIBGCC" "$ARCH_ROOT/runtime/libgcc.a"
+        LEGACY_LIBGCC=$ARCH_ROOT/runtime/libgcc.a
+        ;;
+esac
 if [ -f "$CC.exe" ]; then CC=$CC.exe; fi
 if [ "$API3_EXPERIMENT" = 1 ]; then
     LEGACY_LIBGCC=$ANDROID_NDK_LEGACY_SYSROOT/toolchains/arm-linux-androideabi-4.9/prebuilt/$HOST_TAG/lib/gcc/arm-linux-androideabi/4.9/libgcc.a
@@ -170,6 +198,9 @@ if [ "$API3_EXPERIMENT" = 1 ]; then
     LEGACY_RUNTIME_ARCHIVES=("$LEGACY_LIBGCC")
 fi
 TARGET_FLAGS="--target=${TRIPLE}${API}"
+case "$FF_ARCH" in
+    mips|mips64) TARGET_FLAGS+=" -nodefaultlibs -fuse-ld=lld -B$IJK_NDK_R30_MIPS_BIN" ;;
+esac
 if [ "$API8_EXPERIMENT" = 1 ]; then
     # API 8's legacy headers lack declarations needed by current Clang; use
     # the unified r30 headers while linking against the r10e API 8 crt/stubs.
@@ -248,7 +279,15 @@ elif [ -f ffbuild/config.mak ] && [ "$LTO_MODE" != off ]; then
 fi
 mkdir -p ffbuild
 printf '%s\n' "$LTO_MODE" > ffbuild/ff448-r30-lto-mode
-CONFIG_KEY=$(printf '%s\n' 'r30-api3-runtime-vfp-v6' "$REVISION" "$TRIPLE" "$API" "$SYSROOT" "$R30_FF_CFG_FLAGS" "$WOLFSSL_ROOT" "$WOLFSSL_CFLAGS" "${FF_ARCH_FLAGS[*]}" "${RUNTIME_FLAGS[*]}" "${RUNTIME_DEFS[*]}" "${CONFIG_CPU_FLAGS[*]}" "${FLOAT_AAC_FLAGS[*]}" "${FIXED_AAC_FLAGS[*]}" "${API3_H264_FLAGS[*]}" "${LEGACY_RUNTIME_ARCHIVES[*]}" ${LTO_FLAGS[@]+"${LTO_FLAGS[@]}"} ${IJK_NDK_R30_COLD_THUMB:+"cold-thumb=$COLD_THUMB"} | cksum)
+MIPS_CONFIG_LINK_FLAGS=
+MAX_PAGE_SIZE=16384
+case "$FF_ARCH" in
+    mips|mips64)
+        MAX_PAGE_SIZE=65536
+        MIPS_CONFIG_LINK_FLAGS="-lc $LEGACY_LIBGCC"
+        ;;
+esac
+CONFIG_KEY=$(printf '%s\n' 'r30-api3-runtime-vfp-v6' "$REVISION" "$TRIPLE" "$API" "$SYSROOT" "$R30_FF_CFG_FLAGS" "$WOLFSSL_ROOT" "$WOLFSSL_CFLAGS" "${FF_ARCH_FLAGS[*]}" "${RUNTIME_FLAGS[*]}" "${RUNTIME_DEFS[*]}" "${CONFIG_CPU_FLAGS[*]}" "${FLOAT_AAC_FLAGS[*]}" "${FIXED_AAC_FLAGS[*]}" "${API3_H264_FLAGS[*]}" "${LEGACY_RUNTIME_ARCHIVES[*]}" ${LTO_FLAGS[@]+"${LTO_FLAGS[@]}"} ${IJK_NDK_R30_COLD_THUMB:+"cold-thumb=$COLD_THUMB"} ${MIPS_CONFIG_LINK_FLAGS:+"$CC $TARGET_FLAGS $MIPS_CONFIG_LINK_FLAGS"} | cksum)
 if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-r30-key ] ||
    [ "$(cat ffbuild/ff448-r30-key)" != "$CONFIG_KEY" ]; then
     bash "$FF_SOURCE/configure" $R30_FF_CFG_FLAGS \
@@ -258,7 +297,8 @@ if [ ! -f ffbuild/config.mak ] || [ ! -f ffbuild/ff448-r30-key ] ||
         --pkg-config="$TOOLS/arm-linux-androideabi-pkg-config" \
         --cc="$CC $TARGET_FLAGS" --ar="$AR" --nm="$NM" --ranlib="$RANLIB" --strip="$STRIP" \
         --extra-cflags="-DANDROID -DNDEBUG -Oz -ffunction-sections -fdata-sections ${RUNTIME_FLAGS[*]} ${RUNTIME_DEFS[*]} ${CONFIG_CPU_FLAGS[*]} $WOLFSSL_CFLAGS" \
-        --extra-ldflags="-Wl,-z,max-page-size=16384" \
+         --extra-ldflags="-Wl,-z,max-page-size=$MAX_PAGE_SIZE${MIPS_CONFIG_LINK_FLAGS:+,--hash-style=sysv}" \
+         ${MIPS_CONFIG_LINK_FLAGS:+--extra-libs="$MIPS_CONFIG_LINK_FLAGS"} \
         "${FF_ARCH_FLAGS[@]}" > configure.log 2>&1 || { tail -n 40 configure.log; exit 1; }
     if [ "$LTO_MODE" != off ]; then
         # Keep the same native configure probes and optimize the final DSO.
@@ -405,9 +445,15 @@ if [ "$API3_EXPERIMENT" = 1 ] && [ "$API3_ARMV6_DISPATCH" = 1 ]; then
     # -nodefaultlibs prevents Clang from silently pulling ARMv7 compiler-rt.
     LINK_LIBS=(-lm -lz -ldl -lc "${LEGACY_RUNTIME_ARCHIVES[@]}")
 fi
+case "$FF_ARCH" in
+    mips|mips64)
+        EXTRA_LINK_FLAGS+=("${RUNTIME_FLAGS[@]}")
+        LINK_LIBS=(-lm -lz -ldl -lc "$LEGACY_LIBGCC")
+        ;;
+esac
 if [ -n "$WOLFSSL_LIB" ]; then LINK_LIBS+=("$WOLFSSL_LIB" -lm -pthread); fi
 "$CC" $TARGET_FLAGS --sysroot="$SYSROOT" -shared "${EXTRA_LINK_FLAGS[@]}" "${LTO_FLAGS[@]}" "${LINK_VARIANT_FLAGS[@]}" \
-    -Wl,--no-undefined,-z,noexecstack,-z,text,--gc-sections,-z,max-page-size=16384 \
+    "-Wl,--no-undefined,-z,noexecstack,-z,text,--gc-sections,-z,max-page-size=$MAX_PAGE_SIZE" \
     "-Wl,--version-script=$TOOLS/ijklite-exports-union.map" \
     -Wl,-soname,libijkffmpeg.so \
     -Wl,--whole-archive "$PREFIX"/lib/libav*.a "$PREFIX"/lib/libsw*.a -Wl,--no-whole-archive \

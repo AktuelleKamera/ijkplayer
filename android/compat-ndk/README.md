@@ -108,6 +108,11 @@ bash android/contrib/compile-ffmpeg.sh --clang x86_64
 bash android/contrib/compile-ffmpeg.sh --clang riscv64
 ```
 
+For `mips` and `mips64`, point `IJK_NDK_R30_MIPS_BIN` at the custom R30
+Clang/LLD `bin` directory with the MIPS backend enabled. The scripts use the
+r10e MIPS API 9 and MIPS64 API 21 sysroots and retain 64 KiB ELF load alignment.
+With that variable set, `--clang all` builds these two targets as well.
+
 For a GCC/r10e comparison build, point the legacy selector at the imported old
 NDK, then restore the r30 path before building modern ABIs:
 

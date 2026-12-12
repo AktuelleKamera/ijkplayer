@@ -37,7 +37,8 @@ Usage: compile-ffmpeg.sh [--clang|--legacy] [ABI|all|all32|all64]
 
 ABI: armv5 (default), armv7a, arm64, x86, x86_64, mips, mips64, riscv64
 Default toolchain: R30 Clang for armv5 (API 3, optional ARMv6 and VFP),
-legacy for other ABIs. --clang also supports non-MIPS targets explicitly.
+legacy for other ABIs. For --clang MIPS targets, set IJK_NDK_R30_MIPS_BIN
+to the bin directory of a custom R30 Clang/LLD build with MIPS enabled.
 Set ANDROID_NDK to the r10e root and ANDROID_NDK_R30 to the r30 root.
 Legacy riscv64 uses ANDROID_NDK_RISCV; R30 riscv64 uses ANDROID_NDK_RISCV_SYSROOT.
 IJK_FFMPEG_TOOLCHAIN=auto|clang|legacy also selects the toolchain for compile-ijk.sh.
@@ -69,20 +70,20 @@ case "${target:-armv5}" in
     all|all64)
         if [ "$toolchain" = clang ]; then
             archs=(armv5 armv7a arm64 x86 x86_64 riscv64)
+            if [ -n "${IJK_NDK_R30_MIPS_BIN:-}" ]; then archs+=(mips mips64); fi
         else
             archs=(armv5 armv7a arm64 x86 x86_64 mips mips64 riscv64)
         fi ;;
     all32)
-        if [ "$toolchain" = clang ]; then archs=(armv5 armv7a x86); else archs=(armv5 armv7a x86 mips); fi ;;
+        if [ "$toolchain" = clang ]; then
+            archs=(armv5 armv7a x86)
+            if [ -n "${IJK_NDK_R30_MIPS_BIN:-}" ]; then archs+=(mips); fi
+        else archs=(armv5 armv7a x86 mips); fi ;;
     *) archs=("${target:-armv5}") ;;
 esac
 if [ "$mode" = --print-output ] && [ "${#archs[@]}" != 1 ]; then
     fail '--print-output accepts one ABI.'
 fi
-for arch in "${archs[@]}"; do
-    case "$toolchain:$arch" in clang:mips|clang:mips64) fail "R30 does not support $arch; use --legacy." ;; esac
-done
-
 run_abi() (
     local arch=$1 selected=$toolchain output_key=$1 backend
     if [ "$selected" = auto ]; then
