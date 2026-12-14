@@ -57,7 +57,7 @@ case "$FF_ARCH" in
         PERFORMANCE_MAKEFILE="-f $TOOLS/armv6-runtime-4.4.8.mk"
         ;;
     armv7a)
-        PLATFORM=8
+        PLATFORM=9
         CROSS_PREFIX=arm-linux-androideabi
         TOOLCHAIN_NAME=${CROSS_PREFIX}-4.9
         ARCH_FLAGS="--arch=arm --cpu=cortex-a8 --enable-neon --enable-thumb"
@@ -106,6 +106,9 @@ case "$FF_ARCH" in
         exit 1
         ;;
 esac
+if [ "$FF_ARCH" = armv7a ] && [ "${IJK_FFMPEG_BILICLASSIC:-0}" = 1 ]; then
+    PLATFORM=8
+fi
 
 BUILD_DIR=$ARCH_ROOT/ff448
 PREFIX=$ARCH_ROOT/output

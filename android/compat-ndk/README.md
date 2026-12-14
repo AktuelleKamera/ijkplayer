@@ -60,7 +60,7 @@ The build uses:
 | ABI | Android API | Compiler | Sysroot/stubs |
 | --- | ---: | --- | --- |
 | `armeabi` | 3 | r30 Clang | r10e API 3 ARM sysroot |
-| `armeabi-v7a` | 8 | r30 Clang | r10e API 8 ARM sysroot |
+| `armeabi-v7a` | 9 | r30 Clang | r10e API 9 ARM sysroot |
 | `x86` | 21 | r30 Clang | r30 unified sysroot |
 | `arm64-v8a` | 21 | r30 Clang | r30 unified sysroot |
 | `x86_64` | 21 | r30 Clang | r30 unified sysroot |
@@ -82,8 +82,8 @@ export ANDROID_NDK_RISCV_SYSROOT="$COMPAT_BUNDLE/riscv-api35/sysroot"
 ```
 
 The `ANDROID_NDK_LEGACY_SYSROOT` variable intentionally names the imported r10e root;
-the backend selects its `platforms/android-3/arch-arm` or
-`platforms/android-8/arch-arm` sysroot as needed. RISC-V's variable points
+the backend selects its `platforms/android-3/arch-arm`,
+`platforms/android-8/arch-arm`, or `platforms/android-9/arch-arm` sysroot as needed. RISC-V's variable points
 directly to the r27d unified sysroot.
 
 Check the local inputs:
@@ -145,16 +145,18 @@ for target in armv5 armv7a arm64; do
 done
 ```
 
-The 32-bit ARM builds use r30 Clang/LLD with the r10e API 3 / API 8 sysroots
-and `-Oz`/section GC for the JNI libraries. ARM64 uses r30 at API 21.
+The 32-bit ARM builds use r30 Clang/LLD with r10e sysroots and `-Oz`/section
+GC for the JNI libraries. ARMv7a defaults to API 9; set
+`IJK_FFMPEG_BILICLASSIC=1` to select API 8. ARM64 uses r30 at API 21.
 FFmpeg is built with `trimfb`, with ARMv6 runtime dispatch on `armeabi`.
 The three IJK libraries for each ABI are in `$stage/out-<abi>/<abi>/`.
 Omit `--rebuild-ffmpeg` to reuse a matching compact FFmpeg build.
-This script enables MPEG-4 Part 2, H.263 and AMR-NB software decoding for BiliClassic
-by default. Set `IJK_FFMPEG_BILICLASSIC=0` for the
-regular slim IJK profile.
-With `android/contrib/compile-ffmpeg.sh` the regular profile is the default;
-set `IJK_FFMPEG_BILICLASSIC=1` to build into a separate `*-biliclassic` directory.
+This script builds the regular slim IJK profile by default. Set
+`IJK_FFMPEG_BILICLASSIC=1` for BiliClassic; it selects the API 8 v7a profile
+and enables MPEG-4 Part 2, H.263 and AMR-NB software decoding. The regular
+profile selects API 9 and leaves those decoders disabled. With
+`android/contrib/compile-ffmpeg.sh`, set the same variable to build into a
+separate `*-biliclassic` directory.
 For BiliClassic's five-ABI APK, use these three ARM sets along with the
 existing `mips` and `x86` sets and the app's external TLS libraries.
 
@@ -178,11 +180,11 @@ ABI and minimum API before shipping it.
 
 ## Scope and status
 
-- `armeabi` API 3 and `armeabi-v7a` API 8 require old sysroot headers/stubs;
+- `armeabi` API 3 and `armeabi-v7a` API 8/9 require old sysroot headers/stubs;
   they are experimental and are not produced by upstream NDK r30.
 - The API 3 library uses soft-float ABI and optional runtime-dispatched VFPv2
   code. Test both VFP and no-VFP CPUs before distribution.
-- API 3/API 8 sysroot compatibility has compile/link evidence. It has not been
+- API 3/API 8/API 9 sysroot compatibility has compile/link evidence. It has not been
   validated on matching Android 1.x/2.x devices.
 - The current connected legacy devices are not RISC-V. RISC-V ELF checks are
   static until a matching API 35+ device is available.

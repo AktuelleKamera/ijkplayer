@@ -39,14 +39,16 @@ r30_llvm=$ANDROID_NDK_R30/toolchains/llvm/prebuilt/$host
 [ -x "$r30_llvm/bin/clang" ] || [ -x "$r30_llvm/bin/clang.exe" ] || fail "Missing r30 Clang for host $host"
 [ -f "$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-3/arch-arm/usr/lib/libc.so" ] || fail 'Missing r10e API 3 ARM libc stub'
 [ -f "$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-8/arch-arm/usr/lib/libc.so" ] || fail 'Missing r10e API 8 ARM libc stub'
+[ -f "$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-9/arch-arm/usr/lib/libc.so" ] || fail 'Missing r10e API 9 ARM libc stub'
 [ -f "$ANDROID_NDK_RISCV_SYSROOT/usr/lib/riscv64-linux-android/35/libc.so" ] || fail 'Missing RISC-V API 35 libc stub in selected sysroot'
 
 printf 'OK %-12s %s\n' 'Clang' "$r30_llvm"
-printf 'OK %-12s %s\n' 'API 3/8' "$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-{3,8}/arch-arm"
+printf 'OK %-12s %s\n' 'API 3/8/9' "$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-{3,8,9}/arch-arm"
 printf 'OK %-12s %s\n' 'RISC-V API35' "$ANDROID_NDK_RISCV_SYSROOT"
 printf '\nTargets:\n'
 printf '  armeabi      API 3  ARMv5TE soft-float (experimental)\n'
-printf '  armeabi-v7a  API 8  ARMv7 softfp (experimental)\n'
+printf '  armeabi-v7a  API 9  ARMv7 softfp (default)\n'
+printf '  armeabi-v7a  API 8  ARMv7 softfp (BiliClassic compatibility)\n'
 printf '  x86          API 21\n'
 printf '  arm64-v8a    API 21\n'
 printf '  x86_64       API 21\n'

@@ -96,7 +96,7 @@ run_abi() (
         output_key=r30-$arch
         # Make the API selection per ABI so a multi-ABI build cannot inherit
         # a legacy target from the preceding ABI or the caller's environment.
-        unset IJK_NDK_R30_API3_ARMEABI IJK_NDK_R30_API8
+        unset IJK_NDK_R30_API3_ARMEABI IJK_NDK_R30_API8 IJK_NDK_R30_API9
         case "$arch" in
             armv5)
                 export IJK_NDK_R30_API3_ARMEABI=1
@@ -107,8 +107,13 @@ run_abi() (
                 if [ "$IJK_NDK_R30_API3_ARMV6_DISPATCH" = 1 ]; then output_key=$output_key-armv6dispatch; fi
                 ;;
             armv7a)
-                export IJK_NDK_R30_API8=1
-                output_key=$output_key-api8
+                if [ "${IJK_FFMPEG_BILICLASSIC:-0}" = 1 ]; then
+                    export IJK_NDK_R30_API8=1
+                    output_key=$output_key-api8
+                else
+                    export IJK_NDK_R30_API9=1
+                    output_key=$output_key-api9
+                fi
                 ;;
         esac
         if [ "${IJK_NDK_R30_TRIM_FILTER_BSF:-0}" = 1 ]; then output_key=$output_key-trimfb; fi

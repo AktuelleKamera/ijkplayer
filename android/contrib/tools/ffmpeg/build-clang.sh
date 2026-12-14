@@ -6,6 +6,7 @@ FF_ARCH=${1:?Use compile-ffmpeg.sh}
 ARCH_ROOT=${2:?Use compile-ffmpeg.sh}
 API=21
 API8_EXPERIMENT=0
+API9_EXPERIMENT=0
 API3_EXPERIMENT=0
 RISCV_EXPERIMENT=0
 TRIM_FILTER_BSF=${IJK_NDK_R30_TRIM_FILTER_BSF:-0}
@@ -60,8 +61,12 @@ esac
 case "$(uname -s)" in
     MSYS*|MINGW*|CYGWIN*) ANDROID_NDK=$(cygpath -u "$ANDROID_NDK") ;;
 esac
-if [ "${IJK_NDK_R30_API3_ARMEABI:-0}" = 1 ] && [ "${IJK_NDK_R30_API8:-0}" = 1 ]; then
+if [ "${IJK_NDK_R30_API3_ARMEABI:-0}" = 1 ] && { [ "${IJK_NDK_R30_API8:-0}" = 1 ] || [ "${IJK_NDK_R30_API9:-0}" = 1 ]; }; then
     echo "Choose only one legacy API experiment" >&2
+    exit 2
+fi
+if [ "${IJK_NDK_R30_API8:-0}" = 1 ] && [ "${IJK_NDK_R30_API9:-0}" = 1 ]; then
+    echo "Choose only one of API 8 or API 9 for armeabi-v7a" >&2
     exit 2
 fi
 if [ "$RISCV_EXPERIMENT" = 1 ]; then
@@ -143,6 +148,23 @@ elif [ "${IJK_NDK_R30_API8:-0}" = 1 ]; then
     API8_EXPERIMENT=1
     RUNTIME_FLAGS=(-march=armv7-a -mfloat-abi=softfp)
     RUNTIME_DEFS=(-DBILICLASSIC_LEGACY_PTHREAD_ONCE=1)
+elif [ "${IJK_NDK_R30_API9:-0}" = 1 ]; then
+    [ "$FF_ARCH" = armv7a ] || {
+        echo "The API 9 sysroot profile is only available for armv7a" >&2
+        exit 2
+    }
+    : "${ANDROID_NDK_LEGACY_SYSROOT:?Set ANDROID_NDK_LEGACY_SYSROOT to the NDK r10e root}"
+    case "$(uname -s)" in
+        MSYS*|MINGW*|CYGWIN*) ANDROID_NDK_LEGACY_SYSROOT=$(cygpath -u "$ANDROID_NDK_LEGACY_SYSROOT") ;;
+    esac
+    LEGACY_SYSROOT=$ANDROID_NDK_LEGACY_SYSROOT/platforms/android-9/arch-arm
+    [ -d "$LEGACY_SYSROOT/usr/include" ] && [ -f "$LEGACY_SYSROOT/usr/lib/libc.so" ] || {
+        echo "Missing Android 9 ARM sysroot in $LEGACY_SYSROOT" >&2
+        exit 1
+    }
+    API=9
+    API9_EXPERIMENT=1
+    RUNTIME_FLAGS=(-march=armv7-a -mfloat-abi=softfp)
 fi
 if [ ! -f "$FF_SOURCE/configure" ] || [ ! -f "$XML_SOURCE/parser.c" ]; then
     echo "Missing FFmpeg 4.4.8 or libxml2-lite sources under $FF_BUILD_ROOT" >&2
@@ -394,6 +416,14 @@ if [ "$API8_EXPERIMENT" = 1 ] && ! grep -q '^libavformat/udp.o: CFLAGS += -D__AN
 # the struct-field branch for this object; final linking still checks against
 # API 8 stubs and rejects newer imported functions.
 libavformat/udp.o: CFLAGS += -D__ANDROID_API__=9
+EOF
+fi
+if [ "$API9_EXPERIMENT" = 1 ] && ! grep -q '^libavformat/udp.o: CFLAGS += -DIJK_R10E_ANDROID9_SYSROOT=1$' Makefile; then
+    cat >> Makefile <<'EOF'
+
+# The r10e API 9 sysroot still exposes scalar ip_mreq_source fields. Select
+# FFmpeg's matching branch without overriding the Android API level.
+libavformat/udp.o: CFLAGS += -DIJK_R10E_ANDROID9_SYSROOT=1
 EOF
 fi
 if [ "$TRIM_FILTER_BSF" = 1 ]; then

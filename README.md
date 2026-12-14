@@ -12,7 +12,7 @@ Video player based on [ffplay](http://ffmpeg.org)
 - FFmpeg 4.4.8 (vendored in `android/contrib/ffmpeg-4.4.8`)
 - SoundTouch 2.3.3 and libyuv 1986 (vendored under `ijkmedia`)
 - added: IJK/lavf integration, DASH + XML-lite, HLS/concat/MOV fixes, ARMv6 H.264/AAC optimizations, runtime VFP, dynamic OpenSL ES/EGL, Android 2.x compatibility
-- ABI: armeabi (API 3), armeabi-v7a (API 8), arm64-v8a, x86, x86_64, mips, mips64, riscv64
+- ABI: armeabi (API 3), armeabi-v7a (API 9; BiliClassic API 8 profile), arm64-v8a, x86, x86_64, mips, mips64, riscv64
 - riscv64: Android 15+ (API 35), NDK r27d, generic C FFmpeg (no asm)
 - VP9 codec/parser and VP9 bitstream filters are disabled; MOV/MP4 muxing remains
 - iOS: legacy target, still pinned to FFmpeg 4.0 and not updated by this fork
@@ -248,7 +248,7 @@ checks the certificate chain and requested hostname or IP. The curated roots
 cover currently observed Bilibili API/CDN chains; refresh
 `android/contrib/certs/bilibili-api-roots.pem` as CA issuers rotate.
 
-The isolated API 3 armeabi and API 8 armeabi-v7a builds complete with
+The isolated API 3 armeabi and API 8/API 9 armeabi-v7a builds complete with
 `CONFIG_WOLFSSL=1`, `CONFIG_TLS_PROTOCOL=1`, `CONFIG_HTTPS_PROTOCOL=1`, and
 `CONFIG_OPENSSL=0`; the final FFmpeg libraries include the bundled roots and
 have no OpenSSL or WolfSSL shared-library dependency. **On-device HTTPS
