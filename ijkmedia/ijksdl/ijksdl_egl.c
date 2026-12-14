@@ -355,6 +355,17 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
 
     IJK_GLES2_Renderer_setupGLES();
 
+    /* Adreno 203 can crash during swap; Adreno 205 can report
+     * EGL_BAD_CONTEXT when rebinding after the first frame. */
+    if (!egl->opaque->retain_context) {
+        const char *renderer = (const char *)glGetString(GL_RENDERER);
+        if (renderer && (!strcmp(renderer, "Adreno (TM) 203") ||
+                         !strcmp(renderer, "Adreno (TM) 205"))) {
+            egl->opaque->retain_context = 1;
+            ALOGI("[EGL] retaining video context on %s", renderer);
+        }
+    }
+
     egl->context = context;
     egl->surface = surface;
     egl->display = display;
