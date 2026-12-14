@@ -11,6 +11,9 @@
 #include "network.h"
 #include "os_support.h"
 #include "url.h"
+/* wolfSSL verifies clients' peer certificates by default. Load the trust
+ * roots and check the peer identity even when tls_verify is omitted. */
+#define TLS_VERIFY_DEFAULT 1
 #include "tls.h"
 #include "libavutil/avstring.h"
 #include "libavutil/opt.h"
