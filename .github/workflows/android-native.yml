@@ -43,15 +43,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install NDK r27d for RISC-V
-        if: matrix.target == 'riscv64'
+      - name: Install NDK r27d for RISC-V and arm64 JNI
+        if: matrix.target == 'riscv64' || matrix.target == 'arm64'
         run: |
           ndk="$ANDROID_HOME/ndk/27.3.13750724"
           if [[ ! -x "$ndk/ndk-build" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.3.13750724'
           fi
-          echo "ANDROID_NDK_RISCV=$ndk" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+          echo "NDK_R27D=$ndk" >> "$GITHUB_ENV"
+          if [[ "$TARGET" == riscv64 ]]; then
+            echo "ANDROID_NDK_RISCV=$ndk" >> "$GITHUB_ENV"
+            echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+          fi
 
       - name: Install NDK r10e
         if: matrix.target != 'riscv64'
@@ -87,6 +90,12 @@ jobs:
             ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
           fi
           bash ijkmedia/ijkplayer/version.sh ijkmedia/ijkplayer ijkversion.h
+          if [[ "$TARGET" == arm64 ]]; then
+            # Select the Clang / libc++ branch of Application.mk for libyuv's
+            # dot-product assembly. compile-ijk passes the FFmpeg path explicitly.
+            export IJK_NDK_R30=1
+            export ANDROID_NDK="$NDK_R27D" ANDROID_NDK_ROOT="$NDK_R27D" ANDROID_NDK_HOME="$NDK_R27D"
+          fi
           bash android/compile-ijk.sh "$TARGET"
 
       - name: Verify ELF headers and package libraries
