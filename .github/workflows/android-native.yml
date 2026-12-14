@@ -32,7 +32,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       ABI: ${{ matrix.abi }}
-      IJK_FFMPEG_TOOLCHAIN: legacy
+      IJK_FFMPEG_TOOLCHAIN: ${{ startsWith(matrix.target, 'mips') && 'legacy' || 'clang' }}
     steps:
       - uses: actions/checkout@v6
         # This fork stores full files (including Android.mk) as symlink blobs.
@@ -43,21 +43,31 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install NDK r27d for RISC-V and arm64 JNI
-        if: matrix.target == 'riscv64' || matrix.target == 'arm64'
+      - name: Install NDK r30 Clang
+        if: env.IJK_FFMPEG_TOOLCHAIN == 'clang'
+        run: |
+          version=30.0.16248370
+          ndk="$ANDROID_HOME/ndk/$version"
+          if [[ ! -x "$ndk/ndk-build" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "ndk;$version"
+          fi
+          grep -F "Pkg.Revision = $version" "$ndk/source.properties"
+          echo "ANDROID_NDK_R30=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
+
+      - name: Install NDK r27d for RISC-V API 35 stubs and JNI
+        if: matrix.target == 'riscv64'
         run: |
           ndk="$ANDROID_HOME/ndk/27.3.13750724"
           if [[ ! -x "$ndk/ndk-build" ]]; then
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.3.13750724'
           fi
-          echo "NDK_R27D=$ndk" >> "$GITHUB_ENV"
-          if [[ "$TARGET" == riscv64 ]]; then
-            echo "ANDROID_NDK_RISCV=$ndk" >> "$GITHUB_ENV"
-            echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
-          fi
+          echo "ANDROID_NDK_RISCV=$ndk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_RISCV_SYSROOT=$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
 
-      - name: Install NDK r10e
-        if: matrix.target != 'riscv64'
+      - name: Install NDK r10e for old ARM platforms and MIPS
+        if: matrix.target == 'armv5' || matrix.target == 'armv7a' || startsWith(matrix.target, 'mips')
         run: |
           cd "$RUNNER_TEMP"
           curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
@@ -75,11 +85,13 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_NDK"
           export ANDROID_NDK_HOME="$ANDROID_NDK"
           bash android/contrib/compile-ffmpeg.sh "$TARGET"
-          # Match the private headers installed by the Clang backend.
-          src=android/contrib/ffmpeg-4.4.8
-          inc="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")/include"
-          cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
-          cp "$src/libavutil/thread.h" "$inc/libavutil/"
+          if [[ "$IJK_FFMPEG_TOOLCHAIN" == legacy ]]; then
+            # The GCC backend omits the private headers needed by IJK.
+            src=android/contrib/ffmpeg-4.4.8
+            inc="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")/include"
+            cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
+            cp "$src/libavutil/thread.h" "$inc/libavutil/"
+          fi
           module="$TARGET"
           case "$TARGET" in mips|mips64) module=armv7a ;; esac
           main="android/ijkplayer/ijkplayer-$module/src/main"
@@ -90,12 +102,10 @@ jobs:
             ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
           fi
           bash ijkmedia/ijkplayer/version.sh ijkmedia/ijkplayer ijkversion.h
-          if [[ "$TARGET" == arm64 ]]; then
-            # Select the Clang / libc++ branch of Application.mk for libyuv's
-            # dot-product assembly. compile-ijk passes the FFmpeg path explicitly.
-            export IJK_NDK_R30=1
-            export ANDROID_NDK="$NDK_R27D" ANDROID_NDK_ROOT="$NDK_R27D" ANDROID_NDK_HOME="$NDK_R27D"
-          fi
+          # Old ARM JNI needs r10e. RISC-V JNI uses r27d for API 35.
+          case "$TARGET" in
+            arm64|x86|x86_64) export IJK_NDK_R30=1 ;;
+          esac
           bash android/compile-ijk.sh "$TARGET"
 
       - name: Verify ELF headers and package libraries
@@ -120,6 +130,6 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ijkplayer-${{ matrix.abi }}
+          name: ijkplayer-${{ matrix.abi }}-${{ env.IJK_FFMPEG_TOOLCHAIN == 'clang' && 'r30' || 'r10e' }}
           path: dist/
           if-no-files-found: error
