@@ -43,6 +43,11 @@ jobs:
           export ANDROID_NDK_ROOT="$ANDROID_NDK"
           export ANDROID_NDK_HOME="$ANDROID_NDK"
           bash android/contrib/compile-ffmpeg.sh armv5
+          # Match the private headers installed by the Clang backend.
+          src=android/contrib/ffmpeg-4.4.8
+          inc="$(bash android/contrib/compile-ffmpeg.sh --print-output armv5)/include"
+          cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
+          cp "$src/libavutil/thread.h" "$inc/libavutil/"
           jni=android/ijkplayer/ijkplayer-armv5/src/main/jni
           ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
           ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
