@@ -31,18 +31,8 @@ MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r
 else
 MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a-api8/output
 endif
-else ifeq ($(IJK_NDK_R30_API9),1)
-ifeq ($(IJK_NDK_R30_TRIM_FILTER_BSF),1)
-MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a-api9-trimfb/output
 else
-MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a-api9/output
-endif
-else
-ifeq ($(IJK_NDK_R30_TRIM_FILTER_BSF),1)
-MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a-api9-trimfb/output
-else
-MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a-api9/output
-endif
+MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-r30-armv7a/output
 endif
 else
 MY_APP_FFMPEG_OUTPUT_PATH := $(LOCAL_PATH)/../../../../../contrib/build/ffmpeg-armv7a/output

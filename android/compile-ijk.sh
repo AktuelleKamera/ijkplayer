@@ -87,22 +87,6 @@ do_sub_cmd () {
 do_ndk_build () {
     PARAM_TARGET=$1
     PARAM_SUB_CMD=$2
-    if [ "$PARAM_TARGET" = armv7a ]; then
-        if [ "${IJK_NDK_R30:-0}" = 1 ]; then
-            unset IJK_NDK_R30_API8 IJK_NDK_R30_API9
-            if [ "${IJK_FFMPEG_BILICLASSIC:-0}" = 1 ]; then
-                export IJK_NDK_R30_API8=1
-            else
-                export IJK_NDK_R30_API9=1
-            fi
-        elif [ -z "${IJK_ANDROID_PLATFORM:-}" ]; then
-            if [ "${IJK_FFMPEG_BILICLASSIC:-0}" = 1 ]; then
-                NDK_BUILD_EXTRA_ARGS=APP_PLATFORM=android-8
-            else
-                NDK_BUILD_EXTRA_ARGS=APP_PLATFORM=android-9
-            fi
-        fi
-    fi
     FF_OUTPUT=$(bash "$SCRIPT_DIR/contrib/compile-ffmpeg.sh" --print-output "$PARAM_TARGET") || return
     if [ "$PARAM_SUB_CMD" != clean ] && [ ! -f "$FF_OUTPUT/libijkffmpeg.so" ]; then
         echo "Missing $FF_OUTPUT/libijkffmpeg.so; run contrib/compile-ffmpeg.sh $PARAM_TARGET first." >&2

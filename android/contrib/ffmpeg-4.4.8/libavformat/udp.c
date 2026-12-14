@@ -296,7 +296,6 @@ static int udp_set_multicast_sources(URLContext *h,
 #if defined(__ANDROID__) && \
     ((defined(__GNUC__) && !defined(__clang__)) || \
      defined(BILICLASSIC_MIPS_LEGACY_SYSROOT) || \
-     defined(IJK_R10E_ANDROID9_SYSROOT) || \
      (defined(__clang__) && defined(__ANDROID_API__) && __ANDROID_API__ < 9))
         mreqs.imr_multiaddr = ((struct sockaddr_in *)addr)->sin_addr.s_addr;
         mreqs.imr_interface = local_addr ? ((struct sockaddr_in *)local_addr)->sin_addr.s_addr : INADDR_ANY;

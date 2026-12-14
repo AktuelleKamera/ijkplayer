@@ -15,15 +15,11 @@
     },
     "armeabi-v7a": {
       "triple": "armv7a-linux-androideabi",
-      "api": 9,
+      "api": 8,
       "cpu": "armv7-a",
       "float_abi": "softfp",
-      "sysroot": "r10e/platforms/android-9/arch-arm",
-      "status": "experimental-ffmpeg-and-ijk-built",
-      "biliclassic_compat": {
-        "api": 8,
-        "sysroot": "r10e/platforms/android-8/arch-arm"
-      }
+      "sysroot": "r10e/platforms/android-8/arch-arm",
+      "status": "experimental-ffmpeg-built-ijk-pending"
     },
     "x86": {
       "triple": "i686-linux-android",

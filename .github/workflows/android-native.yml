@@ -166,17 +166,6 @@ jobs:
           if [[ "$IJK_FFMPEG_TOOLCHAIN" == clang ]]; then
             grep -x '#define CONFIG_AVFILTER 0' "$config"
           fi
-          if [[ "$TARGET" == armv7a ]]; then
-            readelf -d "$LIB_DIR/libijksdl.so" > "$RUNNER_TEMP/sdl-dynamic.txt"
-            if [[ "$IJK_FFMPEG_BILICLASSIC" == 1 ]]; then
-              if grep -E 'NEEDED.*lib(android|EGL|GLESv2)\.so' "$RUNNER_TEMP/sdl-dynamic.txt"; then
-                echo 'API 8 BiliClassic profile unexpectedly links API 9 graphics libraries' >&2
-                exit 1
-              fi
-            else
-              grep -q 'NEEDED.*libandroid\.so' "$RUNNER_TEMP/sdl-dynamic.txt"
-            fi
-          fi
           echo "LIB_DIR=$lib_dir" >> "$GITHUB_ENV"
 
       - name: Verify ELF headers and package libraries

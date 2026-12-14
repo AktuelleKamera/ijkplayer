@@ -7,7 +7,7 @@ export PATH=/usr/bin:/bin:$PATH
 arch=${1:?Expected armv5, armv7a or arm64}
 stage=${2:?Expected a build output directory}
 shift 2
-export IJK_FFMPEG_BILICLASSIC=${IJK_FFMPEG_BILICLASSIC:-0}
+export IJK_FFMPEG_BILICLASSIC=${IJK_FFMPEG_BILICLASSIC:-1}
 case "$IJK_FFMPEG_BILICLASSIC" in
     0|1) ;;
     *) echo 'IJK_FFMPEG_BILICLASSIC must be 0 or 1' >&2; exit 2 ;;
@@ -35,15 +35,7 @@ fi
 [[ -x "$llvm/clang" || -x "$llvm/clang.exe" ]]
 case "$arch" in
     armv5) abi=armeabi; api=3; triple=armv5te-linux-androideabi3; cpu='-march=armv5te -msoft-float' ;;
-    armv7a)
-        abi=armeabi-v7a
-        cpu='-march=armv7-a -mfloat-abi=softfp'
-        if [[ $IJK_FFMPEG_BILICLASSIC == 1 ]]; then
-            api=8; triple=armv7a-linux-androideabi8; api_flag=IJK_NDK_R30_API8
-        else
-            api=9; triple=armv7a-linux-androideabi9; api_flag=IJK_NDK_R30_API9
-        fi
-        ;;
+    armv7a) abi=armeabi-v7a; api=8; triple=armv7a-linux-androideabi8; cpu='-march=armv7-a -mfloat-abi=softfp' ;;
     arm64) abi=arm64-v8a; api=21 ;;
     *) echo "Unknown ARM target: $arch" >&2; exit 2 ;;
 esac
@@ -61,11 +53,11 @@ if [[ ${1:-} == --rebuild-ffmpeg ]]; then
     if [[ $api != 21 ]]; then
         export ANDROID_NDK_LEGACY_SYSROOT=$r10
     fi
-    unset IJK_NDK_R30_API3_ARMEABI IJK_NDK_R30_API3_ARMV6_DISPATCH IJK_NDK_R30_API8 IJK_NDK_R30_API9
+    unset IJK_NDK_R30_API3_ARMEABI IJK_NDK_R30_API3_ARMV6_DISPATCH IJK_NDK_R30_API8
     cd "$root/android/contrib"
     case "$arch" in
         armv5) export IJK_NDK_R30_API3_ARMEABI=1 IJK_NDK_R30_API3_ARMV6_DISPATCH=1 ;;
-        armv7a) export "$api_flag=1" ;;
+        armv7a) export IJK_NDK_R30_API8=1 ;;
     esac
     bash tools/ffmpeg/build-clang.sh "$arch" "$ffroot"
 fi
@@ -124,16 +116,14 @@ args=(-j6 "APP_ABI=$abi" "APP_PLATFORM=android-$api" "MY_APP_FFMPEG_OUTPUT_PATH=
 if [[ $arch == arm64 ]]; then
     bash "$r30/build/ndk-build" "${args[@]}" IJK_NDK_R30=1 "$@"
 else
-    # r10e's makefiles and sysroot preserve the armeabi/API 3 and API 8/9
+    # r10e's makefiles and sysroot preserve the armeabi/API 3 and API 8
     # targets. Override both compiler drivers so that Clang/LLD build the SOs.
     # In particular, section GC drops unreferenced libyuv conversion paths.
     link="-nostdlib -Wl,--gc-sections,--hash-style=sysv,-z,max-page-size=16384 -L$gcc/lib/gcc/arm-linux-androideabi/4.9 -lc -lm -ldl"
     if [[ $host == windows-x86_64 ]]; then
         ANDROID_NDK=$r10 bash "$root/android/tools/prepare-msys2-ndk.sh"
     fi
-    api_args=()
-    if [[ $arch == armv7a ]]; then api_args+=("$api_flag=1"); fi
-    bash "$r10/ndk-build" "${args[@]}" IJK_NDK_R30=0 "${api_args[@]}" "TARGET_CC=$llvm/clang --target=$triple $cpu" \
+    bash "$r10/ndk-build" "${args[@]}" IJK_NDK_R30=0 "TARGET_CC=$llvm/clang --target=$triple $cpu" \
         "TARGET_CXX=$llvm/clang++ --target=$triple $cpu -std=gnu++11" "TARGET_STRIP=$llvm/llvm-strip" \
         "APP_CFLAGS=-Oz -g0 -ffast-math -fstrict-aliasing -ffunction-sections -fdata-sections -DANDROID -DNDEBUG $cpu" \
         "APP_LDFLAGS=$link" "$@"

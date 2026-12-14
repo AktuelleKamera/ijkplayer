@@ -18,7 +18,7 @@
 # Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
 
 APP_OPTIM := release
-APP_PLATFORM := android-9
+APP_PLATFORM := android-8
 APP_ABI := armeabi-v7a
 APP_PIE := false
 
@@ -32,9 +32,6 @@ APP_CFLAGS := -Oz -Wall -pipe \
     -DANDROID -DNDEBUG
 APP_LDFLAGS += -Wl,-z,max-page-size=16384
 ifeq ($(IJK_NDK_R30_API8),1)
-ifeq ($(IJK_NDK_R30_API9),1)
-$(error Choose only one of IJK_NDK_R30_API8 or IJK_NDK_R30_API9)
-endif
 ifndef ANDROID_NDK_LEGACY_SYSROOT
 $(error IJK_NDK_R30_API8 requires ANDROID_NDK_LEGACY_SYSROOT pointing at the r10e NDK root)
 endif
@@ -46,15 +43,7 @@ APP_CFLAGS += --target=armv7a-linux-androideabi8 --sysroot=$(IJK_API8_SYSROOT) -
 APP_CPPFLAGS += --target=armv7a-linux-androideabi8 --sysroot=$(IJK_API8_SYSROOT) -I$(IJK_API8_SYSROOT)/usr/include -march=armv7-a -mfloat-abi=softfp
 APP_LDFLAGS += --target=armv7a-linux-androideabi8 --sysroot=$(IJK_API8_SYSROOT)
 else
-ifndef ANDROID_NDK_LEGACY_SYSROOT
-$(error R30 armeabi-v7a API 9 requires ANDROID_NDK_LEGACY_SYSROOT pointing at the r10e NDK root)
-endif
-# API 9 is the standard ARMv7 target; use API 8 only for BiliClassic legacy builds.
-APP_PLATFORM := android-21
-IJK_API9_SYSROOT := $(ANDROID_NDK_LEGACY_SYSROOT)/platforms/android-9/arch-arm
-APP_CFLAGS += --target=armv7a-linux-androideabi9 --sysroot=$(IJK_API9_SYSROOT) -I$(IJK_API9_SYSROOT)/usr/include -march=armv7-a -mfloat-abi=softfp
-APP_CPPFLAGS += --target=armv7a-linux-androideabi9 --sysroot=$(IJK_API9_SYSROOT) -I$(IJK_API9_SYSROOT)/usr/include -march=armv7-a -mfloat-abi=softfp
-APP_LDFLAGS += --target=armv7a-linux-androideabi9 --sysroot=$(IJK_API9_SYSROOT)
+$(error R30 armeabi-v7a builds here target API 8; set IJK_NDK_R30_API8=1 and ANDROID_NDK_LEGACY_SYSROOT)
 endif
 else
 NDK_TOOLCHAIN_VERSION := 4.9
