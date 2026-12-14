@@ -46,6 +46,7 @@ jobs:
           jni=android/ijkplayer/ijkplayer-armv5/src/main/jni
           ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
           ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
+          bash ijkmedia/ijkplayer/version.sh ijkmedia/ijkplayer ijkversion.h
           bash android/compile-ijk.sh armv5
 
       - name: Verify and package armeabi libraries
