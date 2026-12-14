@@ -43,6 +43,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check out wolfSSL 5.9.4
+        uses: actions/checkout@v6
+        with:
+          repository: wolfSSL/wolfssl
+          ref: 3c5eead44904df64e6a5a1f4ebdce377d35a849a # v5.9.4-stable
+          path: deps/wolfssl
+          persist-credentials: false
+
       - name: Install NDK r30 Clang
         if: env.IJK_FFMPEG_TOOLCHAIN == 'clang'
         run: |
@@ -80,15 +88,23 @@ jobs:
           chmod +x android/tools/prepare-msys2-ndk.sh android/contrib/tools/*pkg-config \
             android/contrib/ffmpeg-4.4.8/ffbuild/*.sh
 
-      - name: Build FFmpeg and JNI
+      - name: Build FFmpeg with static wolfSSL and JNI
+        env:
+          IJK_WOLFSSL_ROOT: ${{ github.workspace }}/deps/wolfssl
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK"
           export ANDROID_NDK_HOME="$ANDROID_NDK"
           bash android/contrib/compile-ffmpeg.sh "$TARGET"
+          output="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")"
+          config="$output/../ff448/config.h"
+          for feature in WOLFSSL TLS_PROTOCOL HTTPS_PROTOCOL; do
+            grep -x "#define CONFIG_$feature 1" "$config"
+          done
+          grep -x '#define CONFIG_OPENSSL 0' "$config"
           if [[ "$IJK_FFMPEG_TOOLCHAIN" == legacy ]]; then
             # The GCC backend omits the private headers needed by IJK.
             src=android/contrib/ffmpeg-4.4.8
-            inc="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")/include"
+            inc="$output/include"
             cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
             cp "$src/libavutil/thread.h" "$inc/libavutil/"
           fi
@@ -113,6 +129,20 @@ jobs:
           ELF_CLASS: ${{ matrix.class }}
           ELF_MACHINE: ${{ matrix.machine }}
         run: |
+          lib="$LIB_DIR/libijkffmpeg.so"
+          readelf -d "$lib" > "$RUNNER_TEMP/dynamic.txt"
+          if grep -E 'NEEDED.*lib(wolfssl|ssl|crypto)\.so' "$RUNNER_TEMP/dynamic.txt"; then
+            echo "Unexpected shared TLS dependency" >&2
+            exit 1
+          fi
+          grep -aFq 'WolfSSL operation failed' "$lib"
+          python3 - "$lib" <<'PY'
+          from pathlib import Path
+          import sys
+          roots = Path("android/contrib/certs/bilibili-api-roots.pem").read_bytes().rstrip()
+          if not roots or roots not in Path(sys.argv[1]).read_bytes():
+              raise SystemExit("Bundled CA roots missing from libijkffmpeg.so")
+          PY
           mkdir -p "dist/$ABI"
           cp "$LIB_DIR"/lib{ijkffmpeg,ijksdl,ijkplayer}.so "dist/$ABI/"
           cd dist
@@ -130,6 +160,6 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ijkplayer-${{ matrix.abi }}-${{ env.IJK_FFMPEG_TOOLCHAIN == 'clang' && 'r30' || 'r10e' }}
+          name: ijkplayer-${{ matrix.abi }}-${{ env.IJK_FFMPEG_TOOLCHAIN == 'clang' && 'r30' || 'r10e' }}-wolfssl
           path: dist/
           if-no-files-found: error
