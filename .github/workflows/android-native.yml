@@ -7,6 +7,15 @@ on:
   pull_request:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      wolfssl:
+        description: Build FFmpeg with native WolfSSL (uncheck to use external TLS)
+        type: boolean
+        default: true
+      biliclassic:
+        description: Enable BiliClassic's MPEG-4 Part 2, H.263 and AMR-NB decoders
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -33,6 +42,9 @@ jobs:
       TARGET: ${{ matrix.target }}
       ABI: ${{ matrix.abi }}
       IJK_FFMPEG_TOOLCHAIN: ${{ startsWith(matrix.target, 'mips') && 'legacy' || 'clang' }}
+      IJK_NDK_R30_TRIM_FILTER_BSF: '1'
+      WITH_WOLFSSL: ${{ (github.event_name != 'workflow_dispatch' || inputs.wolfssl) && '1' || '0' }}
+      IJK_FFMPEG_BILICLASSIC: ${{ inputs.biliclassic && '1' || '0' }}
     steps:
       - uses: actions/checkout@v6
         # This fork stores full files (including Android.mk) as symlink blobs.
@@ -44,6 +56,7 @@ jobs:
           persist-credentials: false
 
       - name: Check out wolfSSL 5.9.4
+        if: env.WITH_WOLFSSL == '1'
         uses: actions/checkout@v6
         with:
           repository: wolfSSL/wolfssl
@@ -72,7 +85,6 @@ jobs:
           fi
           echo "ANDROID_NDK_RISCV=$ndk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_RISCV_SYSROOT=$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK=$ndk" >> "$GITHUB_ENV"
 
       - name: Install NDK r10e for old ARM platforms and MIPS
         if: matrix.target == 'armv5' || matrix.target == 'armv7a' || startsWith(matrix.target, 'mips')
@@ -81,51 +93,80 @@ jobs:
           curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
           echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk.zip' | sha256sum -c -
           unzip -q ndk.zip
-          echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_LEGACY_SYSROOT=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          if [[ "$TARGET" == mips* ]]; then
+            echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          fi
 
       - name: Prepare build scripts
         run: |
           chmod +x android/tools/prepare-msys2-ndk.sh android/contrib/tools/*pkg-config \
             android/contrib/ffmpeg-4.4.8/ffbuild/*.sh
 
-      - name: Build FFmpeg with static wolfSSL and JNI
-        env:
-          IJK_WOLFSSL_ROOT: ${{ github.workspace }}/deps/wolfssl
+      - name: Build FFmpeg and JNI
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK"
           export ANDROID_NDK_HOME="$ANDROID_NDK"
-          output="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")"
-          bash android/contrib/compile-ffmpeg.sh "$TARGET" || {
-            tail -n 50 "$output/../ff448/ffbuild/config.log" || true
-            exit 1
-          }
-          config="$output/../ff448/config.h"
-          for feature in WOLFSSL TLS_PROTOCOL HTTPS_PROTOCOL; do
-            grep -x "#define CONFIG_$feature 1" "$config"
-          done
-          grep -x '#define CONFIG_OPENSSL 0' "$config"
-          if [[ "$IJK_FFMPEG_TOOLCHAIN" == legacy ]]; then
-            # The GCC backend omits the private headers needed by IJK.
-            src=android/contrib/ffmpeg-4.4.8
-            inc="$output/include"
-            cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
-            cp "$src/libavutil/thread.h" "$inc/libavutil/"
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            export IJK_WOLFSSL_ROOT="$GITHUB_WORKSPACE/deps/wolfssl"
+          else
+            unset IJK_WOLFSSL_ROOT
           fi
           module="$TARGET"
           case "$TARGET" in mips|mips64) module=armv7a ;; esac
           main="android/ijkplayer/ijkplayer-$module/src/main"
-          echo "LIB_DIR=$main/libs/$ABI" >> "$GITHUB_ENV"
           jni="$main/jni"
           ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
           if [[ ! -d "$jni/ffmpeg" ]]; then
             ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
           fi
           bash ijkmedia/ijkplayer/version.sh ijkmedia/ijkplayer ijkversion.h
-          # Old ARM JNI needs r10e. RISC-V JNI uses r27d for API 35.
           case "$TARGET" in
-            arm64|x86|x86_64) export IJK_NDK_R30=1 ;;
+            armv5|armv7a|arm64)
+              stage="$RUNNER_TEMP/ijk-compact"
+              output="$stage/ff-$TARGET/output"
+              lib_dir="$stage/out-$ABI/$ABI"
+              bash android/compile-ijk-r30-compact.sh "$TARGET" "$stage" --rebuild-ffmpeg || {
+                tail -n 50 "$output/../ff448/ffbuild/config.log" || true
+                exit 1
+              }
+              ;;
+            *)
+              output="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")"
+              lib_dir="$main/libs/$ABI"
+              bash android/contrib/compile-ffmpeg.sh "$TARGET" || {
+                tail -n 50 "$output/../ff448/ffbuild/config.log" || true
+                exit 1
+              }
+              if [[ "$IJK_FFMPEG_TOOLCHAIN" == legacy ]]; then
+                # Stage the private headers used by the IJK demuxers.
+                src=android/contrib/ffmpeg-4.4.8
+                inc="$output/include"
+                cp "$src"/libavformat/{avc,avio_internal,flv,id3v2,internal,metadata,os_support,url}.h "$inc/libavformat/"
+                cp "$src/libavutil/thread.h" "$inc/libavutil/"
+              fi
+              case "$TARGET" in x86|x86_64) export IJK_NDK_R30=1 ;; esac
+              bash android/compile-ijk.sh "$TARGET"
+              ;;
           esac
-          bash android/compile-ijk.sh "$TARGET"
+          config="$output/../ff448/config.h"
+          grep -x '#define CONFIG_OPENSSL 0' "$config"
+          for decoder in MPEG4 H263; do
+            grep -x "#define CONFIG_${decoder}_DECODER $IJK_FFMPEG_BILICLASSIC" "$config"
+          done
+          grep -x "#define CONFIG_AMRNB_DECODER $IJK_FFMPEG_BILICLASSIC" "$config"
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            for feature in WOLFSSL TLS_PROTOCOL HTTPS_PROTOCOL; do
+              grep -x "#define CONFIG_$feature 1" "$config"
+            done
+          elif grep -x '#define CONFIG_WOLFSSL 1' "$config"; then
+            echo 'Unexpected native WolfSSL in the external TLS profile' >&2
+            exit 1
+          fi
+          if [[ "$IJK_FFMPEG_TOOLCHAIN" == clang ]]; then
+            grep -x '#define CONFIG_AVFILTER 0' "$config"
+          fi
+          echo "LIB_DIR=$lib_dir" >> "$GITHUB_ENV"
 
       - name: Verify ELF headers and package libraries
         env:
@@ -133,18 +174,28 @@ jobs:
           ELF_MACHINE: ${{ matrix.machine }}
         run: |
           lib="$LIB_DIR/libijkffmpeg.so"
+          for component in ijkffmpeg ijksdl ijkplayer; do
+            test -s "$LIB_DIR/lib$component.so"
+          done
           readelf -d "$lib" > "$RUNNER_TEMP/dynamic.txt"
           if grep -E 'NEEDED.*lib(wolfssl|ssl|crypto)\.so' "$RUNNER_TEMP/dynamic.txt"; then
             echo "Unexpected shared TLS dependency" >&2
             exit 1
           fi
-          grep -aFq 'WolfSSL operation failed' "$lib"
+          if [[ "$WITH_WOLFSSL" == 1 ]]; then
+            grep -aFq 'WolfSSL operation failed' "$lib"
+          elif grep -aFq 'WolfSSL operation failed' "$lib"; then
+            echo 'Unexpected built-in WolfSSL backend' >&2
+            exit 1
+          fi
           python3 - "$lib" <<'PY'
+          import os
           from pathlib import Path
           import sys
           roots = Path("android/contrib/certs/bilibili-api-roots.pem").read_bytes().rstrip()
-          if not roots or roots not in Path(sys.argv[1]).read_bytes():
-              raise SystemExit("Bundled CA roots missing from libijkffmpeg.so")
+          embedded = bool(roots) and roots in Path(sys.argv[1]).read_bytes()
+          if embedded != (os.environ["WITH_WOLFSSL"] == "1"):
+              raise SystemExit("Unexpected bundled CA root state in libijkffmpeg.so")
           PY
           mkdir -p "dist/$ABI"
           cp "$LIB_DIR"/lib{ijkffmpeg,ijksdl,ijkplayer}.so "dist/$ABI/"
@@ -163,6 +214,6 @@ jobs:
 
       - uses: actions/upload-artifact@v6
         with:
-          name: ijkplayer-${{ matrix.abi }}-${{ env.IJK_FFMPEG_TOOLCHAIN == 'clang' && 'r30' || 'r10e' }}-wolfssl
+          name: ijkplayer-${{ matrix.abi }}-${{ env.IJK_FFMPEG_TOOLCHAIN == 'clang' && 'r30' || 'r10e' }}-${{ env.WITH_WOLFSSL == '1' && 'wolfssl' || 'external-tls' }}${{ env.IJK_FFMPEG_BILICLASSIC == '1' && '-biliclassic' || '' }}
           path: dist/
           if-no-files-found: error
