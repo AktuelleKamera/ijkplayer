@@ -127,10 +127,41 @@ profile disables avfilter and the extra AV1/Opus/ProRes/VP9/TrueHD BSFs that
 are outside the current player configuration. It retains the eleven BSFs in
 the existing lite build.
 
-For individual artifacts, see the `status` values in `targets.json`. At this
-revision, the arm64 IJK wrapper has built; other IJK wrappers still need
-compatibility fixes/verification. A successful FFmpeg build alone does not
-mean an ABI's complete player libraries or APK have been validated.
+## Build the compact BiliClassic ARM libraries
+
+On Windows use MSYS2 Bash. The same entry point is used by Android native CI
+on Linux. The Android JNI tree must be prepared as in the workflow: each
+selected module's `src/main/jni` needs `ijkmedia` and `ffmpeg` pointing at the
+repository's sources and shared JNI `ffmpeg/Android.mk`. On Linux check out
+the full-file `Android.mk` symlink entries with `core.symlinks=false`, as in CI.
+
+```sh
+export ANDROID_NDK_R30=/path/to/android-ndk-r30
+export ANDROID_NDK_LEGACY_SYSROOT=/path/to/android-ndk-r10e
+unset IJK_WOLFSSL_ROOT  # BiliClassic provides its own TLS library
+stage=/path/to/compact-build
+for target in armv5 armv7a arm64; do
+    bash android/compile-ijk-r30-compact.sh "$target" "$stage" --rebuild-ffmpeg || exit
+done
+```
+
+The 32-bit ARM builds use r30 Clang/LLD with the r10e API 3 / API 8 sysroots
+and `-Oz`/section GC for the JNI libraries. ARM64 uses r30 at API 21.
+FFmpeg is built with `trimfb`, with ARMv6 runtime dispatch on `armeabi`.
+The three IJK libraries for each ABI are in `$stage/out-<abi>/<abi>/`.
+Omit `--rebuild-ffmpeg` to reuse a matching compact FFmpeg build.
+This script enables MPEG-4 Part 2, H.263 and AMR-NB software decoding for BiliClassic
+by default. Set `IJK_FFMPEG_BILICLASSIC=0` for the
+regular slim IJK profile.
+With `android/contrib/compile-ffmpeg.sh` the regular profile is the default;
+set `IJK_FFMPEG_BILICLASSIC=1` to build into a separate `*-biliclassic` directory.
+For BiliClassic's five-ABI APK, use these three ARM sets along with the
+existing `mips` and `x86` sets and the app's external TLS libraries.
+
+Android native CI builds and validates FFmpeg with built-in WolfSSL by default.
+MPEG-4 Part 2 and H.263 are off by default. On a manual workflow run, check
+`biliclassic` to enable them or uncheck `wolfssl` to use external TLS.
+Local builds use built-in WolfSSL only when `IJK_WOLFSSL_ROOT` is set.
 
 ## Verify an ELF
 
