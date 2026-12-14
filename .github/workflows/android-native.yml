@@ -18,7 +18,7 @@ jobs:
     env:
       IJK_FFMPEG_TOOLCHAIN: legacy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         # This fork stores full files (including Android.mk) as symlink blobs.
         env:
           GIT_CONFIG_COUNT: '1'
@@ -31,7 +31,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
-          sha256sum ndk.zip
+          echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  ndk.zip' | sha256sum -c -
           unzip -q ndk.zip
           echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
           cd "$GITHUB_WORKSPACE"
@@ -40,6 +40,8 @@ jobs:
 
       - name: Build FFmpeg and JNI
         run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK"
+          export ANDROID_NDK_HOME="$ANDROID_NDK"
           bash android/contrib/compile-ffmpeg.sh armv5
           jni=android/ijkplayer/ijkplayer-armv5/src/main/jni
           ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
@@ -59,7 +61,7 @@ jobs:
           cd dist
           sha256sum armeabi/*.so > SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ijkplayer-armeabi
           path: dist/
