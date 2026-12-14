@@ -26,6 +26,7 @@
 #define HAVE_TLS_EXTENSIONS
 #define HAVE_SUPPORTED_CURVES
 #define HAVE_SNI
+#define WOLFSSL_IP_ALT_NAME
 #define HAVE_CRL
 #define WOLFSSL_TLS13
 #define NO_DSA
