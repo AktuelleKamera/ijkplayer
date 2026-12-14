@@ -246,11 +246,6 @@ fi
 if [ "$API3_EXPERIMENT" = 1 ]; then
     R30_FF_CFG_FLAGS+=" --enable-decoder=aac_fixed"
 fi
-if [ "$API3_EXPERIMENT" = 1 ] || [ "$API8_EXPERIMENT" = 1 ]; then
-    # Old camera files use MPEG-4 Part 2 or H.263 video and often AMR audio.
-    # The MOV demuxer already handles the 3GP container.
-    R30_FF_CFG_FLAGS+=" --enable-decoder=mpeg4,h263,amrnb"
-fi
 BUILD_DIR=$ARCH_ROOT/ff448
 PREFIX=$ARCH_ROOT/output
 XML_PREFIX=$BUILD_DIR/xml-lite

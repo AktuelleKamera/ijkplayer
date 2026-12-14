@@ -76,6 +76,13 @@ export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mp3*"
 export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=flac"
 export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=hevc"
 
+# BiliClassic's local playback supports older MP4/3GP camera files.
+case "${IJK_FFMPEG_BILICLASSIC:-0}" in
+    0) ;;
+    1) export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --enable-decoder=mpeg4,h263,amrnb" ;;
+    *) echo 'IJK_FFMPEG_BILICLASSIC must be 0 or 1' >&2; return 2 ;;
+esac
+
 export COMMON_FF_CFG_FLAGS="$COMMON_FF_CFG_FLAGS --disable-hwaccels"
 
 # ./configure --list-muxers

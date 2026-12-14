@@ -42,6 +42,7 @@ to the bin directory of a custom R30 Clang/LLD build with MIPS enabled.
 Set ANDROID_NDK to the r10e root and ANDROID_NDK_R30 to the r30 root.
 Legacy riscv64 uses ANDROID_NDK_RISCV; R30 riscv64 uses ANDROID_NDK_RISCV_SYSROOT.
 IJK_FFMPEG_TOOLCHAIN=auto|clang|legacy also selects the toolchain for compile-ijk.sh.
+IJK_FFMPEG_BILICLASSIC=1 enables MPEG-4 Part 2, H.263 and AMR-NB decoding.
 EOF
 }
 
@@ -65,6 +66,7 @@ for arg in "$@"; do
     esac
 done
 case "$toolchain" in auto|clang|legacy) ;; *) fail "Unknown FFmpeg toolchain: $toolchain" ;; esac
+case "${IJK_FFMPEG_BILICLASSIC:-0}" in 0|1) ;; *) fail 'IJK_FFMPEG_BILICLASSIC must be 0 or 1' ;; esac
 if [ "$mode" = check ] && [ -z "$target" ]; then target=all; fi
 case "${target:-armv5}" in
     all|all64)
@@ -111,6 +113,7 @@ run_abi() (
         esac
         if [ "${IJK_NDK_R30_TRIM_FILTER_BSF:-0}" = 1 ]; then output_key=$output_key-trimfb; fi
     fi
+    if [ "${IJK_FFMPEG_BILICLASSIC:-0}" = 1 ]; then output_key=$output_key-biliclassic; fi
     local build_root=$ROOT/build/ffmpeg-$output_key
     case "$mode" in
         --print-output) printf '%s\n' "$build_root/output" ;;
