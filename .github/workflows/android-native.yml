@@ -1,0 +1,61 @@
+name: Android native
+
+on:
+  push:
+    branches: [master, ci/android-native]
+    tags: ['v*']
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      IJK_FFMPEG_TOOLCHAIN: legacy
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare NDK r10e and build scripts
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fL --retry 3 -o ndk.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
+          sha256sum ndk.zip
+          unzip -q ndk.zip
+          echo "ANDROID_NDK=$RUNNER_TEMP/android-ndk-r10e" >> "$GITHUB_ENV"
+          cd "$GITHUB_WORKSPACE"
+          chmod +x android/tools/prepare-msys2-ndk.sh android/contrib/tools/*pkg-config \
+            android/contrib/ffmpeg-4.4.8/ffbuild/*.sh
+
+      - name: Build FFmpeg and JNI
+        run: |
+          bash android/contrib/compile-ffmpeg.sh armv5
+          jni=android/ijkplayer/ijkplayer-armv5/src/main/jni
+          ln -s "$PWD/ijkmedia" "$jni/ijkmedia"
+          ln -s "$PWD/android/ijkplayer/ijkplayer-armv7a/src/main/jni/ffmpeg" "$jni/ffmpeg"
+          bash android/compile-ijk.sh armv5
+
+      - name: Verify and package armeabi libraries
+        run: |
+          set -eo pipefail
+          mkdir -p dist/armeabi
+          for lib in libijkffmpeg libijksdl libijkplayer; do
+            file="android/ijkplayer/ijkplayer-armv5/src/main/libs/armeabi/$lib.so"
+            readelf -h "$file" | grep -E 'Machine: +ARM$'
+            readelf -h "$file" | grep -E 'Type: +DYN'
+            cp "$file" dist/armeabi/
+          done
+          cd dist
+          sha256sum armeabi/*.so > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ijkplayer-armeabi
+          path: dist/
+          if-no-files-found: error
