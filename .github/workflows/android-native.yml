@@ -19,6 +19,11 @@ jobs:
       IJK_FFMPEG_TOOLCHAIN: legacy
     steps:
       - uses: actions/checkout@v4
+        # This fork stores full files (including Android.mk) as symlink blobs.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.symlinks
+          GIT_CONFIG_VALUE_0: 'false'
         with:
           persist-credentials: false
 
