@@ -97,20 +97,24 @@ fi
 module_root=$root/android/ijkplayer/ijkplayer-$arch/src/main
 jni=$module_root/jni
 profiler_dummy=$root/ijkprof/android-ndk-profiler-dummy/jni
-profiler_link=../../../../../../ijkprof/android-ndk-profiler-dummy/jni
 [[ -f "$profiler_dummy/Android.mk" ]] || {
     echo "Missing dummy profiler module: $profiler_dummy" >&2
     exit 1
 }
 cd "$jni"
-if [[ -L android-ndk-prof ]]; then
-    if [[ $(readlink android-ndk-prof) != "$profiler_link" ]]; then
-        rm -f android-ndk-prof
-        ln -s "$profiler_link" android-ndk-prof
-    fi
-elif [[ ! -e android-ndk-prof ]]; then
-    ln -s "$profiler_link" android-ndk-prof
-elif [[ ! -f android-ndk-prof/Android.mk ]]; then
+profiler_module=$jni/android-ndk-prof
+if [[ -L $profiler_module ]]; then
+    rm -f "$profiler_module"
+fi
+if [[ ! -d $profiler_module ]]; then
+    mkdir -p "$profiler_module"
+fi
+if [[ ! -f $profiler_module/Android.mk ]]; then
+    cp "$profiler_dummy/Android.mk" "$profiler_module/Android.mk"
+    cp "$profiler_dummy/prof.c" "$profiler_module/prof.c"
+    cp "$profiler_dummy/prof.h" "$profiler_module/prof.h"
+fi
+if [[ ! -f $profiler_module/prof.c || ! -f $profiler_module/prof.h ]]; then
     echo "Invalid profiler module path: $jni/android-ndk-prof" >&2
     exit 1
 fi
