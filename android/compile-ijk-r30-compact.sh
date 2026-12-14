@@ -86,7 +86,27 @@ elif grep -qx '#define CONFIG_WOLFSSL 1' "$config"; then
     exit 1
 fi
 
-cd "$root/android/ijkplayer/ijkplayer-$arch/src/main"
+module_root=$root/android/ijkplayer/ijkplayer-$arch/src/main
+jni=$module_root/jni
+profiler_dummy=$root/ijkprof/android-ndk-profiler-dummy/jni
+profiler_link=../../../../../../ijkprof/android-ndk-profiler-dummy/jni
+[[ -f "$profiler_dummy/Android.mk" ]] || {
+    echo "Missing dummy profiler module: $profiler_dummy" >&2
+    exit 1
+}
+cd "$jni"
+if [[ -L android-ndk-prof ]]; then
+    if [[ $(readlink android-ndk-prof) != "$profiler_link" ]]; then
+        rm -f android-ndk-prof
+        ln -s "$profiler_link" android-ndk-prof
+    fi
+elif [[ ! -e android-ndk-prof ]]; then
+    ln -s "$profiler_link" android-ndk-prof
+elif [[ ! -f android-ndk-prof/Android.mk ]]; then
+    echo "Invalid profiler module path: $jni/android-ndk-prof" >&2
+    exit 1
+fi
+cd "$module_root"
 args=(-j6 "APP_ABI=$abi" "APP_PLATFORM=android-$api" "MY_APP_FFMPEG_OUTPUT_PATH=$ffout"
       "MY_APP_FFMPEG_INCLUDE_PATH=$ffout/include" "NDK_OUT=$stage/obj-gc-$abi" "NDK_LIBS_OUT=$stage/out-$abi")
 if [[ $arch == arm64 ]]; then
