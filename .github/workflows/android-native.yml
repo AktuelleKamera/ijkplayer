@@ -94,8 +94,11 @@ jobs:
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK"
           export ANDROID_NDK_HOME="$ANDROID_NDK"
-          bash android/contrib/compile-ffmpeg.sh "$TARGET"
           output="$(bash android/contrib/compile-ffmpeg.sh --print-output "$TARGET")"
+          bash android/contrib/compile-ffmpeg.sh "$TARGET" || {
+            tail -n 50 "$output/../ff448/ffbuild/config.log" || true
+            exit 1
+          }
           config="$output/../ff448/config.h"
           for feature in WOLFSSL TLS_PROTOCOL HTTPS_PROTOCOL; do
             grep -x "#define CONFIG_$feature 1" "$config"
