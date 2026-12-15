@@ -38,7 +38,7 @@
 #include <android/native_window.h>
 #endif
 #endif
-#if defined(IJK_ANDROID_LEGACY_SURFACE)
+#if defined(IJK_ANDROID_LEGACY_SURFACE) || defined(REBILI_PROBE_VULKAN)
 #include <dlfcn.h>
 #include <sys/system_properties.h>
 #endif
@@ -307,7 +307,31 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
         return EGL_FALSE;
     }
 
-    EGLSurface context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs);
+#if defined(__ANDROID__) && defined(REBILI_PROBE_VULKAN)
+    // Probe the loader without introducing a DT_NEEDED on KitKat.
+    char api[PROP_VALUE_MAX] = {0};
+    if (__system_property_get("ro.build.version.sdk", api) > 0 && atoi(api) >= 24) {
+        void *vk = dlopen("libvulkan.so", RTLD_LOCAL | RTLD_NOW);
+        ALOGI("[ReBili] Vulkan loader=%d (probe only)", vk && dlsym(vk, "vkGetInstanceProcAddr"));
+        if (vk) dlclose(vk);
+    }
+#endif
+    EGLContext context = EGL_NO_CONTEXT;
+#if defined(__ANDROID__) && defined(REBILI_ES3)
+    EGLint renderable = 0;
+    if (eglGetConfigAttrib(display, config, EGL_RENDERABLE_TYPE, &renderable) &&
+        (renderable & 0x0040)) { /* EGL_OPENGL_ES3_BIT_KHR */
+        const EGLint es3[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, es3);
+        if (context != EGL_NO_CONTEXT && !eglMakeCurrent(display, surface, surface, context)) {
+            eglDestroyContext(display, context);
+            context = EGL_NO_CONTEXT;
+        }
+        if (context == EGL_NO_CONTEXT) eglGetError();
+    }
+#endif
+    if (context == EGL_NO_CONTEXT)
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs);
     if (context == EGL_NO_CONTEXT) {
         ALOGE("[EGL] eglCreateContext failed\n");
         eglDestroySurface(display, surface);
@@ -315,7 +339,7 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
         return EGL_FALSE;
     }
 
-    if (!eglMakeCurrent(display, surface, surface, context)) {
+    if (eglGetCurrentContext() != context && !eglMakeCurrent(display, surface, surface, context)) {
         ALOGE("[EGL] elgMakeCurrent() failed (new)\n");
         eglDestroyContext(display, context);
         eglDestroySurface(display, surface);

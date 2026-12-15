@@ -48,7 +48,7 @@
 #include "libavutil/parseutils.h"
 #include "libavutil/samplefmt.h"
 #include "libavutil/avassert.h"
-#include "libavutil/cpu.h"
+#include "unistd.h"
 #include "libavutil/time.h"
 #include "libavformat/avformat.h"
 #if CONFIG_AVDEVICE
@@ -3233,8 +3233,12 @@ static int stream_component_open(FFPlayer *ffp, int stream_index)
 #endif
 
     opts = filter_codec_opts(ffp->codec_opts, avctx->codec_id, ic, ic->streams[stream_index], codec);
-    if (!av_dict_get(opts, "threads", NULL, 0))
-        av_dict_set(&opts, "threads", "auto", 0);
+    if (!av_dict_get(opts, "threads", NULL, 0)) {
+        const int small_avc = avctx->codec_type == AVMEDIA_TYPE_VIDEO &&
+            avctx->codec_id == AV_CODEC_ID_H264 && avctx->width > 0 && avctx->height > 0 &&
+            FFMIN(avctx->width, avctx->height) <= 480 && FFMAX(avctx->width, avctx->height) <= 864;
+        av_dict_set(&opts, "threads", small_avc && sysconf(_SC_NPROCESSORS_ONLN) >= 4 ? "4" : "auto", 0);
+    }
     if (stream_lowres)
         av_dict_set_int(&opts, "lowres", stream_lowres, 0);
     if (avctx->codec_type == AVMEDIA_TYPE_VIDEO || avctx->codec_type == AVMEDIA_TYPE_AUDIO)

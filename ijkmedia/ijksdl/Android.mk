@@ -38,7 +38,7 @@ ifeq ($(IJK_ANDROID_LEGACY_SURFACE),1)
 # Android 1.5 lacks liblog.so; ijksdl_log_compat.c defines the symbols
 # locally instead of carrying a liblog dependency.
 else
-LOCAL_LDLIBS += -llog -landroid -lOpenSLES -lEGL -lGLESv2
+LOCAL_LDLIBS += -llog -landroid -lOpenSLES -lEGL -lGLESv2 -ldl
 endif
 
 LOCAL_C_INCLUDES += $(LOCAL_PATH)

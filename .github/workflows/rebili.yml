@@ -1,0 +1,67 @@
+name: ReBili native
+on:
+  workflow_dispatch:
+    inputs:
+      abi:
+        type: choice
+        options: [armv7a, arm64, x86]
+        default: armv7a
+      es3:
+        type: boolean
+        default: true
+      vulkan_probe:
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      TARGET: ${{ inputs.abi }}
+      RB_ES3: ${{ inputs.es3 && '1' || '0' }}
+      RB_VULKAN: ${{ inputs.vulkan_probe && '1' || '0' }}
+    steps:
+      - uses: actions/checkout@v6
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.symlinks
+          GIT_CONFIG_VALUE_0: 'false'
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          repository: wolfSSL/wolfssl
+          ref: 3c5eead44904df64e6a5a1f4ebdce377d35a849a
+          path: deps/wolfssl
+          persist-credentials: false
+      - name: Clang and platform stubs
+        run: |
+          version=30.0.16248370
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --channel=3 "ndk;$version"
+          echo "ANDROID_NDK_R30=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+          if [[ "$TARGET" != arm64 ]]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSL --retry 3 -o platforms.zip https://dl.google.com/android/repository/android-ndk-r10e-linux-x86_64.zip
+            echo 'ee5f405f3b57c4f5c3b3b8b5d495ae12b660e03d2112e4ed5c728d349f1e520c  platforms.zip' | sha256sum -c -
+            unzip -q platforms.zip 'android-ndk-r10e/platforms/*'
+            echo "RB_API9_PLATFORMS=$RUNNER_TEMP/android-ndk-r10e/platforms/android-9" >> "$GITHUB_ENV"
+          fi
+      - name: Build and check native components
+        run: |
+          export IJK_WOLFSSL_ROOT="$PWD/deps/wolfssl"
+          chmod +x android/contrib/tools/*pkg-config android/contrib/ffmpeg-4.4.8/ffbuild/*.sh
+          bash android/rebili.sh "$TARGET"
+          mkdir dist
+          cp android/contrib/build/rebili-*/libs/*/libijk*.so dist/
+          cd dist
+          for f in libijkplayer.so libijkffmpeg.so libijksdl.so; do
+            test -s "$f"
+            if readelf -d "$f" | grep -E 'NEEDED.*lib(vulkan|GLESv3|wolfssl|ssl|crypto)\.so'; then exit 1; fi
+          done
+          sha256sum *.so > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rebili-${{ inputs.abi }}
+          path: dist/
