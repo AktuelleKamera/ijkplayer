@@ -9,7 +9,7 @@ on:
       es3:
         type: boolean
         default: true
-      vulkan_probe:
+      vulkan:
         type: boolean
         default: false
 permissions:
@@ -21,7 +21,7 @@ jobs:
     env:
       TARGET: ${{ inputs.abi }}
       RB_ES3: ${{ inputs.es3 && '1' || '0' }}
-      RB_VULKAN: ${{ inputs.vulkan_probe && '1' || '0' }}
+      RB_VULKAN: ${{ inputs.vulkan && '1' || '0' }}
     steps:
       - uses: actions/checkout@v6
         env:

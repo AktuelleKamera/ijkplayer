@@ -17,7 +17,7 @@ export RB_PROFILE=1
 unset IJK_NDK_R30_LOCAL_CALLS IJK_NDK_R30_LTO
 out="$root/android/contrib/build/rebili-$target-api$api"
 if [[ ${2:-} == check ]]; then
-  echo "$abi api=$api clang es3=$RB_ES3 vulkan-loader-probe=$RB_VULKAN $out"
+  echo "$abi api=$api clang es3=$RB_ES3 vulkan=$RB_VULKAN $out"
   exit 0
 fi
 : "${ANDROID_NDK_R30:?NDK r30 required}" "${IJK_WOLFSSL_ROOT:?Set wolfSSL 5.9.4 sources}"

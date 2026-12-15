@@ -38,7 +38,7 @@
 #include <android/native_window.h>
 #endif
 #endif
-#if defined(IJK_ANDROID_LEGACY_SURFACE) || defined(REBILI_PROBE_VULKAN)
+#if defined(IJK_ANDROID_LEGACY_SURFACE)
 #include <dlfcn.h>
 #include <sys/system_properties.h>
 #endif
@@ -307,15 +307,6 @@ static EGLBoolean IJK_EGL_makeCurrent(IJK_EGL* egl, EGLNativeWindowType window,
         return EGL_FALSE;
     }
 
-#if defined(__ANDROID__) && defined(REBILI_PROBE_VULKAN)
-    // Probe the loader without introducing a DT_NEEDED on KitKat.
-    char api[PROP_VALUE_MAX] = {0};
-    if (__system_property_get("ro.build.version.sdk", api) > 0 && atoi(api) >= 24) {
-        void *vk = dlopen("libvulkan.so", RTLD_LOCAL | RTLD_NOW);
-        ALOGI("[ReBili] Vulkan loader=%d (probe only)", vk && dlsym(vk, "vkGetInstanceProcAddr"));
-        if (vk) dlclose(vk);
-    }
-#endif
     EGLContext context = EGL_NO_CONTEXT;
 #if defined(__ANDROID__) && defined(REBILI_ES3)
     EGLint renderable = 0;

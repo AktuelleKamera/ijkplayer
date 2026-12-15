@@ -110,6 +110,9 @@ else
 LOCAL_SRC_FILES += android/android_nativewindow.c
 LOCAL_SRC_FILES += android/ijksdl_aout_android_opensles.c
 LOCAL_SRC_FILES += android/ijksdl_vout_android_nativewindow.c
+ifeq ($(RB_VULKAN),1)
+LOCAL_SRC_FILES += android/rebili_vk.c
+endif
 LOCAL_SRC_FILES += android/ijksdl_vout_android_surface.c
 LOCAL_SRC_FILES += android/ijksdl_vout_overlay_android_mediacodec.c
 endif

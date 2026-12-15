@@ -8,7 +8,7 @@ ifeq ($(RB_ES3),1)
 APP_CFLAGS += -DREBILI_ES3
 endif
 ifeq ($(RB_VULKAN),1)
-APP_CFLAGS += -DREBILI_PROBE_VULKAN
+APP_CFLAGS += -DREBILI_VULKAN
 endif
 ifneq ($(RB_SYSROOT),)
 RB_FLAGS := --target=$(RB_TRIPLE)9 --sysroot=$(RB_SYSROOT)

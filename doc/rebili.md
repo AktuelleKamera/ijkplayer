@@ -8,7 +8,8 @@
 * 专属入口仅使用 Clang、ANativeWindow 和 OpenSL ES。未启用旧私有 Surface 或 GCC 路径。现代 ndk-build 需要 android-21 作为前端占位，32 位编译及链接另传 --target 和 API 9 sysroot。旧 NDK 只提供平台头文件与链接桩，需核对最终 ELF 及真机加载。上游其他入口仍保留。
 * Linux x86_64 构建需要 ANDROID_NDK_R30、RB_API9_PLATFORMS（仅 32 位，指向 platforms/android-9）与 IJK_WOLFSSL_ROOT。参考 .github/workflows/rebili.yml 的固定版本。Windows 检出若遇到上游特殊链接文件，使用 core.symlinks=false。
 * bash android/rebili.sh armv7a check 检查目标选择。完整构建执行 bash android/rebili.sh armv7a，产物在 android/contrib/build/rebili-armv7a-api9/libs/armeabi-v7a。
-* RB_ES3=1 在支持的 EGL 配置上尝试 ES3 上下文并保留现有着色器，创建或绑定失败时回退 ES2。RB_ES3=0 强制原有 ES2 路径。RB_VULKAN=1 只在 API 24 及以上动态检查加载器入口，没有实现 Vulkan 视频绘制。默认关闭探测。
+* RB_ES3=1 在支持的 EGL 配置上尝试 ES3 上下文并保留现有着色器，创建或绑定失败时回退 ES2。RB_ES3=0 强制原有 ES2 路径。RB_VULKAN=1 开启实验性 Vulkan 1.0 软解视频显示，默认关闭。仅在 API 24 及以上动态加载。I420、GLES 模式 YV12 支持 BT.709 限幅转换与双线性缩放。要求偶数尺寸、方形像素、画面和窗口比例一致、窗口无旋转变换，且每边不超过 4096。共享弹幕和硬解沿用原有路径。失败后该 Surface 继续走原路径，换 Surface 后可重试。仅改变显示，不改变解码和音频时钟。
+* 修改 ijkmedia/ijksdl/android/rebili.comp 后使用 NDK glslc --target-env=vulkan1.0 -O -mfmt=c rebili.comp -o rebili.comp.inc 更新内嵌着色器。实际运行需检查日志 Vulkan compute，真机对比功耗、首帧、切后台、旋转、丢帧率和声画同步。
 * 视频软解只对至少四核、尺寸已知且长边不超过 864、短边不超过 480 的 AVC 默认用四线程，显式线程设置优先。HEVC 继续自动。
 * config/module-rebili.sh 保留 DASH、libxml2-lite、HLS、FLV、MP4、AVC、HEVC、AAC、PNG 和 wolfSSL 所需协议，关闭 AVFilter 并裁剪协议及位流过滤器。未验证其他格式或在线直播功能等价性。
 
