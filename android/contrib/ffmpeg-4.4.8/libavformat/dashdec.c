@@ -150,6 +150,8 @@ typedef struct DASHContext {
     int is_live;
     AVIOInterruptCB *interrupt_callback;
     char *allowed_extensions;
+    int rebili_vod;
+    int64_t rebili_duration_ms;
     AVDictionary *avio_opts;
     int max_url_size;
 
@@ -418,6 +420,8 @@ static int open_url(AVFormatContext *s, AVIOContext **pb, const char *url,
     if (!proto_name)
         return AVERROR_INVALIDDATA;
 
+    if (c->rebili_vod && strcmp(proto_name, "https"))
+        return AVERROR_INVALIDDATA;
     // only http(s) & file are allowed
     if (av_strstart(proto_name, "file", NULL)) {
         if (strcmp(c->allowed_extensions, "ALL") && !av_match_ext(url, c->allowed_extensions)) {
@@ -1720,7 +1724,7 @@ static int open_input(DASHContext *c, struct representation *pls, struct fragmen
 
     ff_make_absolute_url(url, c->max_url_size, c->base_url, seg->url);
     av_log(pls->parent, AV_LOG_VERBOSE, "DASH request for url '%s', offset %"PRId64"\n",
-           url, seg->url_offset);
+           c->rebili_vod ? "[signed track]" : url, seg->url_offset);
     ret = open_url(pls->parent, &pls->input, url, &c->avio_opts, opts, NULL);
 
 cleanup:
@@ -2091,13 +2095,22 @@ static int dash_read_header(AVFormatContext *s)
     if ((ret = save_avio_options(s)) < 0)
         goto fail;
 
+    if (c->rebili_vod) {
+        if ((ret = av_dict_set(&c->avio_opts, "referer", "https://www.bilibili.com/", 0)) < 0 ||
+            (ret = av_dict_set(&c->avio_opts, "user_agent", "Mozilla/5.0 (Linux; Android) AppleWebKit/537.36", 0)) < 0 ||
+            (ret = av_dict_set(&c->avio_opts, "rw_timeout", "8000000", 0)) < 0 ||
+            (ret = av_dict_set(&c->avio_opts, "tls_verify", "1", 0)) < 0)
+            goto fail;
+    }
     if ((ret = parse_manifest(s, s->url, s->pb)) < 0)
         goto fail;
 
     /* If this isn't a live stream, fill the total duration of the
      * stream. */
     if (!c->is_live) {
-        s->duration = (int64_t) c->media_presentation_duration * AV_TIME_BASE;
+        s->duration = c->rebili_duration_ms > 0
+            ? av_rescale(c->rebili_duration_ms, AV_TIME_BASE, 1000)
+            : (int64_t) c->media_presentation_duration * AV_TIME_BASE;
     } else {
         av_dict_set(&c->avio_opts, "seekable", "0", 0);
     }
@@ -2426,6 +2439,10 @@ static int dash_probe(const AVProbeData *p)
 #define OFFSET(x) offsetof(DASHContext, x)
 #define FLAGS AV_OPT_FLAG_DECODING_PARAM
 static const AVOption dash_options[] = {
+    {"rebili_duration_ms", "Exact signed VOD duration in milliseconds", OFFSET(rebili_duration_ms),
+        AV_OPT_TYPE_INT64, {.i64 = 0}, 0, 604800000, FLAGS},
+    {"rebili_vod", "ReBili static DASH over verified HTTPS", OFFSET(rebili_vod),
+        AV_OPT_TYPE_BOOL, {.i64 = 0}, 0, 1, FLAGS},
     {"allowed_extensions", "List of file extensions that dash is allowed to access",
         OFFSET(allowed_extensions), AV_OPT_TYPE_STRING,
         {.str = "aac,m4a,m4s,m4v,mov,mp4,webm,ts"},

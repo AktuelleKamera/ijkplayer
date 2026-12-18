@@ -490,6 +490,21 @@ public final class IjkMediaPlayer extends AbstractMediaPlayer {
         setDataSource(fd);
     }
 
+    /** Call on a fresh player. Duration is from playurl.timelength in milliseconds. */
+    public void setReBiliDash(String video, String audio, long durationMs) {
+        tv.danmaku.ijk.media.player.misc.ReBiliDashManifest mpd =
+            new tv.danmaku.ijk.media.player.misc.ReBiliDashManifest(video, audio, durationMs);
+        try {
+            setOption(OPT_CATEGORY_FORMAT, "protocol_whitelist", "ijkmediadatasource,https,tls,tcp");
+            setOption(OPT_CATEGORY_FORMAT, "rebili_vod", 1L);
+            setOption(OPT_CATEGORY_FORMAT, "rebili_duration_ms", durationMs);
+            setDataSource(mpd);
+        } catch (RuntimeException | LinkageError e) {
+            mpd.close();
+            throw e;
+        }
+    }
+
     public void setDataSource(IMediaDataSource mediaDataSource)
             throws IllegalArgumentException, SecurityException, IllegalStateException {
         _setDataSource(mediaDataSource);

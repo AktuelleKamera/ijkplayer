@@ -201,6 +201,18 @@ TARGET_FLAGS="--target=${TRIPLE}${API}"
 case "$FF_ARCH" in
     mips|mips64) TARGET_FLAGS+=" -nodefaultlibs -fuse-ld=lld -B$IJK_NDK_R30_MIPS_BIN" ;;
 esac
+if [ "${RB_PROFILE:-0}" = 1 ] && [ -n "${RB_SYSROOT:-}" ]; then
+    API=9
+    LEGACY_SYSROOT=$RB_SYSROOT
+    TARGET_FLAGS="--target=${TRIPLE}9"
+    EXTRA_LINK_FLAGS+=(-Wl,--hash-style=both)
+    case "$FF_ARCH" in
+        armv7a) header_arch=arm-linux-androideabi; RUNTIME_FLAGS+=(-march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16);;
+        x86) header_arch=i686-linux-android ;;
+        *) exit 2 ;;
+    esac
+    RUNTIME_FLAGS+=(-isystem "$LLVM/sysroot/usr/include" -isystem "$LLVM/sysroot/usr/include/$header_arch")
+fi
 if [ "$API8_EXPERIMENT" = 1 ]; then
     # API 8's legacy headers lack declarations needed by current Clang; use
     # the unified r30 headers while linking against the r10e API 8 crt/stubs.
@@ -216,7 +228,11 @@ for tool in "$CC" "$AR" "$NM" "$RANLIB" "$STRIP"; do
     [ -x "$tool" ] || { echo "Missing NDK tool: $tool" >&2; exit 1; }
 done
 
-. "$FF_BUILD_ROOT/../../config/module-lite.sh"
+if [ "${RB_PROFILE:-0}" = 1 ]; then
+    . "$FF_BUILD_ROOT/../../config/module-rebili.sh"
+else
+    . "$FF_BUILD_ROOT/../../config/module-lite.sh"
+fi
 R30_FF_CFG_FLAGS=$COMMON_FF_CFG_FLAGS
 WOLFSSL_LIB=
 WOLFSSL_CFLAGS=

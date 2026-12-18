@@ -35,6 +35,11 @@
 #include "ijksdl_inc_internal_android.h"
 #include "ijksdl_vout_overlay_android_mediacodec.h"
 #include "android_nativewindow.h"
+#ifdef REBILI_VULKAN
+typedef struct RBVK RBVK;
+void rbvk_close(RBVK **slot);
+int rbvk_present(RBVK **slot, ANativeWindow *window, SDL_VoutOverlay *overlay);
+#endif
 
 #ifndef AMCTRACE
 #define AMCTRACE(...)
@@ -91,6 +96,10 @@ typedef struct SDL_Vout_Opaque {
     ISDL_Array       overlay_pool;
 
     IJK_EGL         *egl;
+#ifdef REBILI_VULKAN
+    RBVK *vk;
+    int vk_failed;
+#endif
 } SDL_Vout_Opaque;
 
 static SDL_VoutOverlay *func_create_overlay_l(int width, int height, int frame_format, SDL_Vout *vout)
@@ -126,6 +135,9 @@ static void func_free_l(SDL_Vout *vout)
         ISDL_Array__clear(&opaque->overlay_pool);
         ISDL_Array__clear(&opaque->overlay_manager);
 
+#ifdef REBILI_VULKAN
+        rbvk_close(&opaque->vk);
+#endif
         if (opaque->native_window) {
             ANativeWindow_release(opaque->native_window);
             opaque->native_window = NULL;
@@ -164,6 +176,17 @@ static int func_display_overlay_l(SDL_Vout *vout, SDL_VoutOverlay *overlay)
         return -1;
     }
 
+#ifdef REBILI_VULKAN
+    if (!opaque->vk_failed && !vout->shared_danmaku &&
+        (overlay->format == SDL_FCC_I420 ||
+         (overlay->format == SDL_FCC_YV12 && SDL_FCC_IsGLES2(vout->overlay_format)))) {
+        if (!opaque->vk && opaque->egl) IJK_EGL_terminate(opaque->egl);
+        if (rbvk_present(&opaque->vk, native_window, overlay)) return EGL_TRUE;
+        opaque->vk_failed = 1;
+        ALOGI("[ReBili] Vulkan unavailable for this surface, using GLES");
+    }
+    rbvk_close(&opaque->vk);
+#endif
     switch(overlay->format) {
     case SDL_FCC__AMC: {
         // only ANativeWindow support
@@ -265,6 +288,10 @@ static void SDL_VoutAndroid_SetNativeWindow_l(SDL_Vout *vout, ANativeWindow *nat
         return;
     }
 
+#ifdef REBILI_VULKAN
+    rbvk_close(&opaque->vk);
+    opaque->vk_failed = 0;
+#endif
     IJK_EGL_terminate(opaque->egl);
     SDL_VoutAndroid_invalidateAllBuffers_l(vout);
 
