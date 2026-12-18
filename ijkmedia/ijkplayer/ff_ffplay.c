@@ -48,7 +48,7 @@
 #include "libavutil/parseutils.h"
 #include "libavutil/samplefmt.h"
 #include "libavutil/avassert.h"
-#include "unistd.h"
+#include "libavutil/cpu.h"
 #include "libavutil/time.h"
 #include "libavformat/avformat.h"
 #if CONFIG_AVDEVICE

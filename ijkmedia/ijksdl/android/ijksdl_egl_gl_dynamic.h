@@ -23,6 +23,7 @@
     X(EGLBoolean,      eglGetConfigAttrib,    (EGLDisplay, EGLConfig, EGLint, EGLint *)) \
     X(EGLSurface,      eglCreateWindowSurface,(EGLDisplay, EGLConfig, EGLNativeWindowType, const EGLint *)) \
     X(EGLContext,      eglCreateContext,      (EGLDisplay, EGLConfig, EGLContext, const EGLint *)) \
+    X(EGLContext,      eglGetCurrentContext,  (void)) \
     X(EGLBoolean,      eglMakeCurrent,        (EGLDisplay, EGLSurface, EGLSurface, EGLContext)) \
     X(EGLBoolean,      eglQuerySurface,       (EGLDisplay, EGLSurface, EGLint, EGLint *)) \
     X(EGLBoolean,      eglSwapBuffers,        (EGLDisplay, EGLSurface)) \
@@ -98,6 +99,7 @@ IJK_ANW_DYN_LIST(IJK_DYN_DECL)
 #define eglGetConfigAttrib      ijk_dyn_eglGetConfigAttrib
 #define eglCreateWindowSurface  ijk_dyn_eglCreateWindowSurface
 #define eglCreateContext        ijk_dyn_eglCreateContext
+#define eglGetCurrentContext     ijk_dyn_eglGetCurrentContext
 #define eglMakeCurrent          ijk_dyn_eglMakeCurrent
 #define eglQuerySurface         ijk_dyn_eglQuerySurface
 #define eglSwapBuffers          ijk_dyn_eglSwapBuffers
